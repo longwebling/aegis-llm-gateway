@@ -1,0 +1,29 @@
+# Maven / Java
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+hs_err_pid*
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Node / Frontend
+node_modules/
+dist/
+
+# Environment & Secrets
+.env
+*.local.yml
+application-local.yml
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,12 @@
+server:
+  port: 8089
+
+spring:
+  application:
+    name: gateway-mock-llm
+
+mock:
+  llm:
+    ttft-ms: 120
+    token-interval-ms: 35
+    error-rate: 0.0

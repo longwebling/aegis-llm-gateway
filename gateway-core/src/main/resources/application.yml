@@ -1,0 +1,45 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: aegis-llm-gateway
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+aegis:
+  gateway:
+    routes:
+      # 默认本地 Mock 路由（零成本联调与压测，先启动 gateway-mock-llm）
+      mock-chat:
+        channel-name: local-mock-primary
+        provider-type: mock
+        base-url: http://localhost:8089/v1
+        api-key: mock-key
+        actual-model: mock-gpt-4o-mini
+        timeout-ms: 15000
+
+      # 真实厂商配置示例（填入对应环境变量即可切换，切勿把真实 Key 提交到 Git）
+      fast-chat:
+        channel-name: qwen-turbo-primary
+        provider-type: qwen
+        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+        api-key: ${DASHSCOPE_API_KEY:replace-me}
+        actual-model: qwen-turbo
+        timeout-ms: 20000
+
+      reasoning-pro:
+        channel-name: deepseek-primary
+        provider-type: deepseek
+        base-url: https://api.deepseek.com/v1
+        api-key: ${DEEPSEEK_API_KEY:replace-me}
+        actual-model: deepseek-chat
+        timeout-ms: 30000
+
+logging:
+  level:
+    com.aegis.gateway: INFO
