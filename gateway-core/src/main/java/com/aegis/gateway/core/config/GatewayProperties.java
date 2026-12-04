@@ -1,23 +1,84 @@
 package com.aegis.gateway.core.config;
 
 import com.aegis.gateway.provider.model.ProviderChannelConfig;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
-/**
- * Week 1 本地配置路由映射（Week 2 将扩展为 MySQL + Redis 动态配置加载）。
- */
 @Data
 @Configuration
 @ConfigurationProperties(prefix = "aegis.gateway")
 public class GatewayProperties {
 
     /**
-     * 逻辑模型别名 -> 上游通道配置（例如 mock-chat / fast-chat / reasoning-pro）。
+     * 是否强制开启平台 API Key 鉴权（默认 true）。
      */
-    private Map<String, ProviderChannelConfig> routes = new HashMap<>();
+    private boolean authEnabled = true;
+
+    /**
+     * 限流配置：mode 支持 redis / memory；fallbackToMemory 控制 Redis 不可用时是否优雅降级。
+     */
+    private RateLimitConfig rateLimit = new RateLimitConfig();
+
+    /**
+     * 租户与平台凭证配置。
+     */
+    private List<TenantConfig> tenants = new ArrayList<>();
+
+    /**
+     * 上游模型通道池：channelName -> ProviderChannelConfig。
+     */
+    private Map<String, ProviderChannelConfig> channels = new HashMap<>();
+
+    /**
+     * 动态路由策略：logicalModel -> RouteRuleConfig。
+     */
+    private Map<String, RouteRuleConfig> routes = new HashMap<>();
+
+    @Data
+    public static class RateLimitConfig {
+        private boolean enabled = true;
+        private String mode = "redis"; // redis | memory
+        private boolean fallbackToMemoryOnError = true;
+        private int defaultEstimatedCompletionTokens = 256;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class TenantConfig {
+        private Long tenantId;
+        private String name;
+        private String apiKey;
+        @Builder.Default
+        private int rpmLimit = 60;
+        @Builder.Default
+        private long tpmLimit = 100_000L;
+        @Builder.Default
+        private List<String> allowedModels = new ArrayList<>();
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RouteRuleConfig {
+        @Builder.Default
+        private String strategy = "WEIGHT"; // WEIGHT | COST
+        @Builder.Default
+        private List<String> primaryChannels = new ArrayList<>();
+        @Builder.Default
+        private List<String> fallbackChannels = new ArrayList<>();
+        @Builder.Default
+        private int timeoutMs = 15000;
+    }
 }

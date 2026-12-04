@@ -4,40 +4,108 @@ server:
 spring:
   application:
     name: aegis-llm-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,circuitbreakers
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 15s
+        permittedNumberOfCallsInHalfOpenState: 2
 
 aegis:
   gateway:
-    routes:
-      # 默认本地 Mock 路由（零成本联调与压测，先启动 gateway-mock-llm）
-      mock-chat:
+    auth-enabled: true
+    rate-limit:
+      enabled: true
+      mode: redis # redis | memory（Docker Redis 未启动时会自动降级为 memory）
+      fallback-to-memory-on-error: true
+      default-estimated-completion-tokens: 256
+
+    tenants:
+      - tenant-id: 1
+        name: default-dev-tenant
+        api-key: sk-aegis-dev-123456
+        rpm-limit: 60
+        tpm-limit: 100000
+        allowed-models: ["*"]
+
+    channels:
+      local-mock-primary:
         channel-name: local-mock-primary
         provider-type: mock
         base-url: http://localhost:8089/v1
         api-key: mock-key
         actual-model: mock-gpt-4o-mini
+        weight: 80
+        input-price-per-1k: 0.0001
+        output-price-per-1k: 0.0002
         timeout-ms: 15000
 
-      # 真实厂商配置示例（填入对应环境变量即可切换，切勿把真实 Key 提交到 Git）
-      fast-chat:
+      local-mock-fallback:
+        channel-name: local-mock-fallback
+        provider-type: mock
+        base-url: http://localhost:8089/v1
+        api-key: mock-key
+        actual-model: mock-gpt-4o-fallback
+        weight: 20
+        input-price-per-1k: 0.0002
+        output-price-per-1k: 0.0004
+        timeout-ms: 15000
+
+      qwen-turbo-primary:
         channel-name: qwen-turbo-primary
         provider-type: qwen
         base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
         api-key: ${DASHSCOPE_API_KEY:replace-me}
         actual-model: qwen-turbo
+        weight: 100
+        input-price-per-1k: 0.0003
+        output-price-per-1k: 0.0006
         timeout-ms: 20000
 
-      reasoning-pro:
+      deepseek-primary:
         channel-name: deepseek-primary
         provider-type: deepseek
         base-url: https://api.deepseek.com/v1
         api-key: ${DEEPSEEK_API_KEY:replace-me}
         actual-model: deepseek-chat
+        weight: 100
+        input-price-per-1k: 0.0010
+        output-price-per-1k: 0.0020
+        timeout-ms: 30000
+
+    routes:
+      mock-chat:
+        strategy: WEIGHT
+        primary-channels: ["local-mock-primary"]
+        fallback-channels: ["local-mock-fallback"]
+        timeout-ms: 15000
+
+      fast-chat:
+        strategy: COST
+        primary-channels: ["qwen-turbo-primary"]
+        fallback-channels: ["deepseek-primary", "local-mock-fallback"]
+        timeout-ms: 20000
+
+      reasoning-pro:
+        strategy: WEIGHT
+        primary-channels: ["deepseek-primary"]
+        fallback-channels: ["qwen-turbo-primary"]
         timeout-ms: 30000
 
 logging:

@@ -4,22 +4,23 @@ import com.aegis.gateway.common.constant.GatewayConstants;
 import com.aegis.gateway.common.dto.ChatCompletionRequest;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.config.GatewayProperties;
-import com.aegis.gateway.provider.adapter.LlmProviderAdapter;
-import com.aegis.gateway.provider.adapter.ProviderRegistry;
-import com.aegis.gateway.provider.model.ProviderChannelConfig;
+import com.aegis.gateway.core.ratelimit.DualRateLimiter;
+import com.aegis.gateway.core.ratelimit.TokenEstimator;
+import com.aegis.gateway.core.router.ResilientLlmOrchestrator;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
-import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @RestController
@@ -28,45 +29,68 @@ import java.util.concurrent.atomic.AtomicLong;
 public class ChatCompletionController {
 
     private final GatewayProperties gatewayProperties;
-    private final ProviderRegistry providerRegistry;
+    private final TokenEstimator tokenEstimator;
+    private final DualRateLimiter dualRateLimiter;
+    private final ResilientLlmOrchestrator orchestrator;
 
     @PostMapping(value = "/chat/completions", produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.TEXT_EVENT_STREAM_VALUE})
     public Object chatCompletions(@Valid @RequestBody ChatCompletionRequest request, ServerWebExchange exchange) {
         String traceId = String.valueOf(exchange.getAttributes().get(GatewayConstants.TRACE_ID_ATTR));
-        ProviderChannelConfig channel = resolveChannel(request.getModel());
-        LlmProviderAdapter adapter = providerRegistry.getAdapter(channel.getProviderType());
-        long startNanos = System.nanoTime();
+        GatewayProperties.TenantConfig tenant = (GatewayProperties.TenantConfig)
+                exchange.getAttributes().get(GatewayConstants.TENANT_ATTR);
+
+        validateModelAccess(tenant, request.getModel());
+
+        int estimatedTokens = tokenEstimator.estimateTotalPreDeductTokens(
+                request, gatewayProperties.getRateLimit().getDefaultEstimatedCompletionTokens());
 
         if (request.isStreamEnabled()) {
             exchange.getResponse().getHeaders().setContentType(MediaType.TEXT_EVENT_STREAM);
-            AtomicLong firstTokenNanos = new AtomicLong(-1L);
+            AtomicInteger actualTokens = new AtomicInteger(0);
 
-            return adapter.chatCompletionStream(channel, request)
-                    .doOnNext(event -> firstTokenNanos.compareAndSet(-1L, System.nanoTime()))
-                    .doOnComplete(() -> {
-                        long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
-                        long ttftMs = firstTokenNanos.get() > 0 ? (firstTokenNanos.get() - startNanos) / 1_000_000 : -1;
-                        log.info("[traceId={}] Stream completed | model={} -> channel={} | ttft={}ms | total={}ms",
-                                traceId, request.getModel(), channel.getChannelName(), ttftMs, totalMs);
-                    })
-                    .doOnCancel(() -> log.warn("[traceId={}] Client disconnected early; upstream subscription cancelled | channel={}",
-                            traceId, channel.getChannelName()));
+            return dualRateLimiter.tryAcquire(tenant, estimatedTokens)
+                    .flatMapMany(decision -> {
+                        if (!decision.allowed()) {
+                            return Flux.error(new GatewayException(429, decision.reason(),
+                                    "Rate limit exceeded: " + decision.reason()
+                                            + " (remainingRpm=" + decision.remainingRpm()
+                                            + ", remainingTpm=" + decision.remainingTpm() + ")"));
+                        }
+                        return orchestrator.executeChatStream(traceId, request, actualTokens::set)
+                                .doFinally(signal -> {
+                                    int reported = actualTokens.get();
+                                    if (reported > 0) {
+                                        dualRateLimiter.reconcileTpm(tenant, estimatedTokens, reported).subscribe();
+                                    }
+                                });
+                    });
         }
 
-        return adapter.chatCompletion(channel, request)
-                .doOnSuccess(resp -> {
-                    long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
-                    log.info("[traceId={}] Chat completed | model={} -> channel={} | total={}ms",
-                            traceId, request.getModel(), channel.getChannelName(), totalMs);
+        AtomicInteger actualTokens = new AtomicInteger(0);
+        return dualRateLimiter.tryAcquire(tenant, estimatedTokens)
+                .flatMap(decision -> {
+                    if (!decision.allowed()) {
+                        return Mono.error(new GatewayException(429, decision.reason(),
+                                "Rate limit exceeded: " + decision.reason()));
+                    }
+                    return orchestrator.executeChat(traceId, request, actualTokens::set)
+                            .doFinally(signal -> {
+                                int reported = actualTokens.get();
+                                if (reported > 0) {
+                                    dualRateLimiter.reconcileTpm(tenant, estimatedTokens, reported).subscribe();
+                                }
+                            });
                 });
     }
 
-    private ProviderChannelConfig resolveChannel(String logicalModel) {
-        ProviderChannelConfig channel = gatewayProperties.getRoutes().get(logicalModel);
-        if (channel == null) {
-            throw new GatewayException(404, "MODEL_ROUTE_NOT_FOUND",
-                    "No route configured for logical model: " + logicalModel);
+    private void validateModelAccess(GatewayProperties.TenantConfig tenant, String logicalModel) {
+        if (tenant == null) {
+            return;
         }
-        return channel;
+        List<String> allowed = tenant.getAllowedModels();
+        if (allowed != null && !allowed.isEmpty() && !allowed.contains("*") && !allowed.contains(logicalModel)) {
+            throw new GatewayException(403, "MODEL_ACCESS_DENIED",
+                    "Tenant [" + tenant.getName() + "] is not allowed to access model: " + logicalModel);
+        }
     }
 }
