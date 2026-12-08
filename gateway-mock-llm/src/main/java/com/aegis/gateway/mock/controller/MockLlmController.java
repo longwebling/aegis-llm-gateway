@@ -13,9 +13,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
@@ -24,6 +26,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -46,7 +49,35 @@ public class MockLlmController {
     private long tokenIntervalMs;
 
     @Value("${mock.llm.error-rate:0.0}")
-    private double errorRate;
+    private volatile double errorRate;
+
+    @GetMapping("/mock/config")
+    public Mono<Map<String, Object>> getConfig() {
+        return Mono.just(Map.of(
+                "ttftMs", ttftMs,
+                "tokenIntervalMs", tokenIntervalMs,
+                "errorRate", errorRate
+        ));
+    }
+
+    @PostMapping("/mock/config")
+    public Mono<Map<String, Object>> updateConfig(
+            @RequestParam(required = false) Long ttftMs,
+            @RequestParam(required = false) Long tokenIntervalMs,
+            @RequestParam(required = false) Double errorRate) {
+        if (ttftMs != null && ttftMs >= 0) {
+            this.ttftMs = ttftMs;
+        }
+        if (tokenIntervalMs != null && tokenIntervalMs >= 0) {
+            this.tokenIntervalMs = tokenIntervalMs;
+        }
+        if (errorRate != null && errorRate >= 0.0 && errorRate <= 1.0) {
+            this.errorRate = errorRate;
+        }
+        log.info("Updated Mock LLM config: ttftMs={}, tokenIntervalMs={}, errorRate={}",
+                this.ttftMs, this.tokenIntervalMs, this.errorRate);
+        return getConfig();
+    }
 
     @PostMapping(value = "/chat/completions", produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.TEXT_EVENT_STREAM_VALUE})
     public Object chatCompletions(@RequestBody ChatCompletionRequest request) {
