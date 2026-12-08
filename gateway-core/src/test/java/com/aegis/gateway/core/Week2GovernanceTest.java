@@ -4,6 +4,7 @@ import com.aegis.gateway.common.dto.ChatCompletionRequest;
 import com.aegis.gateway.common.dto.ChatMessage;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.config.GatewayProperties;
+import com.aegis.gateway.core.observability.AsyncCallEventPublisher;
 import com.aegis.gateway.core.ratelimit.DualRateLimiter;
 import com.aegis.gateway.core.ratelimit.RateLimitDecision;
 import com.aegis.gateway.core.ratelimit.TokenEstimator;
@@ -189,7 +190,8 @@ class Week2GovernanceTest {
                 dynamicRouter,
                 new ProviderRegistry(List.of(stubAdapter)),
                 CircuitBreakerRegistry.ofDefaults(),
-                new ObjectMapper()
+                new ObjectMapper(),
+                new AsyncCallEventPublisher()
         );
 
         ChatCompletionRequest req = ChatCompletionRequest.builder()
@@ -241,7 +243,8 @@ class Week2GovernanceTest {
                 dynamicRouter,
                 new ProviderRegistry(List.of(stubAdapter)),
                 CircuitBreakerRegistry.ofDefaults(),
-                new ObjectMapper()
+                new ObjectMapper(),
+                new AsyncCallEventPublisher()
         );
 
         ChatCompletionRequest req = ChatCompletionRequest.builder()

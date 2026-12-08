@@ -29,6 +29,16 @@ public class GatewayProperties {
     private RateLimitConfig rateLimit = new RateLimitConfig();
 
     /**
+     * 语义缓存配置（Week 3）。
+     */
+    private SemanticCacheConfig semanticCache = new SemanticCacheConfig();
+
+    /**
+     * 安全护栏配置（Week 3）。
+     */
+    private GuardrailConfig guardrail = new GuardrailConfig();
+
+    /**
      * 租户与平台凭证配置。
      */
     private List<TenantConfig> tenants = new ArrayList<>();
@@ -49,6 +59,23 @@ public class GatewayProperties {
         private String mode = "redis"; // redis | memory
         private boolean fallbackToMemoryOnError = true;
         private int defaultEstimatedCompletionTokens = 256;
+    }
+
+    @Data
+    public static class SemanticCacheConfig {
+        private boolean enabled = true;
+        private double similarityThreshold = 0.85;
+        private long ttlSeconds = 3600;
+        private int maxEntries = 1000;
+    }
+
+    @Data
+    public static class GuardrailConfig {
+        private boolean enabled = true;
+        private boolean blockPromptInjection = true;
+        private boolean redactInputPii = true;
+        private boolean redactOutputPii = true;
+        private int streamWindowSize = 24;
     }
 
     @Data
@@ -80,5 +107,7 @@ public class GatewayProperties {
         private List<String> fallbackChannels = new ArrayList<>();
         @Builder.Default
         private int timeoutMs = 15000;
+        @Builder.Default
+        private boolean enableCache = true;
     }
 }

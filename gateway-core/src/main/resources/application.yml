@@ -36,6 +36,19 @@ aegis:
       fallback-to-memory-on-error: true
       default-estimated-completion-tokens: 256
 
+    semantic-cache:
+      enabled: true
+      similarity-threshold: 0.85
+      ttl-seconds: 3600
+      max-entries: 1000
+
+    guardrail:
+      enabled: true
+      block-prompt-injection: true
+      redact-input-pii: true
+      redact-output-pii: true
+      stream-window-size: 24
+
     tenants:
       - tenant-id: 1
         name: default-dev-tenant
