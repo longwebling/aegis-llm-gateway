@@ -8,12 +8,16 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +44,33 @@ public class MetricsAdminController {
     @GetMapping("/metrics/recent")
     public Mono<List<LlmCallEvent>> recent(@RequestParam(defaultValue = "20") int limit) {
         return Mono.fromSupplier(() -> eventPublisher.getMetricsStore().getRecentEvents(limit));
+    }
+
+    @GetMapping("/metrics/timeseries")
+    public Mono<Map<String, Object>> timeseries(@RequestParam(defaultValue = "900") int window,
+                                                @RequestParam(defaultValue = "10") int step) {
+        int safeWindow = Math.max(60, Math.min(window, 3600));
+        int safeStep = Math.max(10, Math.min(step, 300));
+        return Mono.fromSupplier(() -> eventPublisher.getMetricsStore().getTimeSeries(safeWindow, safeStep));
+    }
+
+    @GetMapping("/metrics/channels")
+    public Mono<List<Map<String, Object>>> channelStats() {
+        return Mono.fromSupplier(() -> eventPublisher.getMetricsStore().getChannelStats());
+    }
+
+    /**
+     * 实时调用事件 SSE 流：每条 LlmCallEvent 推送为 {@code event: call}，并每 15s 发送心跳防止代理断连。
+     */
+    @GetMapping(value = "/events/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<Object>> eventStream() {
+        Flux<ServerSentEvent<Object>> events = eventPublisher.liveEvents()
+                .map(e -> ServerSentEvent.<Object>builder(e).event("call").id(e.traceId()).build());
+        Flux<ServerSentEvent<Object>> heartbeat = Flux.interval(Duration.ofSeconds(15))
+                .map(i -> ServerSentEvent.<Object>builder("ping").event("heartbeat").build());
+        Flux<ServerSentEvent<Object>> hello = Flux.just(
+                ServerSentEvent.<Object>builder("connected").event("hello").retry(Duration.ofSeconds(3)).build());
+        return Flux.concat(hello, Flux.merge(events, heartbeat));
     }
 
     @PostMapping("/metrics/reset")
@@ -86,6 +117,10 @@ public class MetricsAdminController {
                 item.put("outputPricePer1k", cfg.getOutputPricePer1k());
                 item.put("circuitBreakerState", cb.getState().name());
                 item.put("failureRate", cb.getMetrics().getFailureRate());
+                item.put("slowCallRate", cb.getMetrics().getSlowCallRate());
+                item.put("bufferedCalls", cb.getMetrics().getNumberOfBufferedCalls());
+                item.put("failedCalls", cb.getMetrics().getNumberOfFailedCalls());
+                item.put("notPermittedCalls", cb.getMetrics().getNumberOfNotPermittedCalls());
                 channels.add(item);
             });
 

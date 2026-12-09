@@ -22,6 +22,7 @@ public class TraceIdWebFilter implements WebFilter {
             traceId = UUID.randomUUID().toString().replace("-", "");
         }
         exchange.getAttributes().put(GatewayConstants.TRACE_ID_ATTR, traceId);
+        exchange.getAttributes().put(GatewayConstants.START_NANOS_ATTR, System.nanoTime());
         exchange.getResponse().getHeaders().set(GatewayConstants.TRACE_ID_HEADER, traceId);
         return chain.filter(exchange);
     }

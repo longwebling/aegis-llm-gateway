@@ -53,6 +53,17 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
 
+  dashboard:
+    build: ../gateway-dashboard
+    container_name: aegis-dashboard
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    environment:
+      GATEWAY_UPSTREAM: host.docker.internal:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
 volumes:
   aegis_mysql_data:
   aegis_redis_data:

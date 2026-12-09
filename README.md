@@ -45,7 +45,7 @@ flowchart TD
 | **高可用治理** | Resilience4j（CircuitBreaker / Retry / TimeLimiter） | 支持 Reactive 响应式编排，实现上游超时/429 自动熔断与备用通道切换 |
 | **异步与可观测** | Kafka / RocketMQ（二选一）+ Micrometer + Prometheus | 主链路零阻塞，异步批量落盘调用指标、TTFT、Token 消耗与成本统计 |
 | **压测与工具** | 自研 Mock LLM Server + k6 / JMeter + `jtokkit` | 离线低成本压测网关吞吐与额外延迟，避免压测消耗真实 API 额度 |
-| **管理控制台** | Vue 3 / React + Tailwind（轻量前端） | 展示路由池配置、实时 QPS、TTFT、Token 成本与缓存命中率大盘 |
+| **管理控制台** | **React 18 + Vite + TypeScript + Tailwind CSS + Recharts** | Linear 极简暗黑 Bento 控制台 + 赛博指挥大屏，基于 SSE 实时驱动请求链路拓扑动画、分桶延迟 P50/P95 与调用审计 |
 
 ---
 
@@ -107,8 +107,8 @@ aegis-llm-gateway/
 ├── gateway-observability/           # MQ 消费者：异步批量落盘调用日志、Token 计费与指标聚合
 ├── gateway-admin/                   # 管理端 REST API（租户/Key、模型通道、路由规则、监控大盘）
 ├── gateway-mock-llm/                # 压测专用 Mock 大模型服务（支持 SSE 流速与故障注入）
-├── gateway-web/                     # 轻量前端监控与配置面板（Vue 3 / React）
-└── benchmark/                       # k6 / JMeter 压测脚本与压测对比报告
+├── gateway-dashboard/               # 独立部署前端监控与治理控制台（React + Vite + TS + Nginx）
+└── benchmark/                       # k6 / Java 21 压测脚本与压测对比报告
 ```
 
 ---
@@ -147,11 +147,48 @@ aegis-llm-gateway/
   - 高并发 SSE 长连接下网关自身引入的平均/P99 额外延迟与 GC 表现；
   - 开启语义缓存前后的命中率、TTFT 降幅与 Token 成本降幅；
   - 模拟上游 30% 故障率下，开启 Failover 前后的整体请求成功率对比。
-- [ ] 完成轻量管理控制台（`gateway-web`），支持路由配置与监控指标可视化
+- [x] 完成前后端分离管理控制台（`gateway-dashboard`），支持实时链路数据包动画、时间序列监控、在线流式 Playground、调用审计与赛博作战大屏
 
 ---
 
-## 九、 验收标准（简历可用标准）
+## 九、 快速启动与可观测控制台
+
+### 1. 启动后端与本地 Mock 大模型
+```bash
+# 终端 1：启动 Mock LLM 服务（默认端口 8089）
+mvn -pl gateway-mock-llm -am spring-boot:run
+
+# 终端 2：启动 Aegis 核心网关（默认端口 8080，未启动 Redis 时自动降级为内存限流）
+mvn -pl gateway-core -am spring-boot:run
+```
+
+### 2. 启动前端控制台（`gateway-dashboard`）
+
+**方式 A：本地开发模式（Vite Dev Server 反代至 `localhost:8080`）**
+```bash
+cd gateway-dashboard
+npm install
+npm run dev
+# 浏览器访问 http://localhost:5173
+```
+
+**方式 B：Docker Compose 容器化部署（Nginx 同源反代 + SSE 无缓冲透传）**
+```bash
+cd deploy
+docker compose up -d --build dashboard
+# 浏览器访问 http://localhost:5173
+```
+
+### 3. 控制台核心页面
+- **总览 (`/`)**：Linear 极简暗黑 Bento 布局，展示吞吐堆叠面积图、P50/P95/TTFT 延迟曲线（10s 环形分桶）、按治理层统计的拦截环形图，以及由 `/admin/events/stream` SSE 实时驱动的**网关请求链路数据包动画**（鉴权 → ACL → 护栏 → 语义缓存 → 限流 → 路由/熔断 → 上游通道）。
+- **Playground (`/playground`)**：在线流式对话测试台，内置正常对话、PII 脱敏、Prompt 注入拦截、语义缓存命中预设，右侧实时回放单次请求经过的治理层轨迹，并支持一键发送混合/突发（429）演示流量。
+- **通道与路由 (`/channels`)**：上游通道卡片（Resilience4j 熔断器状态、滑动窗口失败率、单价与耗时）及逻辑模型动态路由/Failover 拓扑。
+- **调用审计 (`/audit`)**：SSE 实时滚动审计表，支持按链路阶段（Stage）、HTTP 状态码与关键字过滤，点击任意行可展开侧边抽屉查看完整原始事件。
+- **赛博大屏 (`/war-room`，快捷键 `F`)**：全屏指挥中心模式，支持一键触发实时演示流量投屏展示。
+
+---
+
+## 十、 验收标准（简历可用标准）
 
 - [ ] 任意兼容 OpenAI SDK 的客户端（如 Python `openai`、Spring AI、ChatBox）替换 `base_url` 与 `api_key` 后可无缝流式对话。
 - [ ] 能通过压测与故障注入现场演示：**熔断自动切换备模型**、**语义缓存毫秒级命中回放**、**TPM 限流触发**、**PII 自动脱敏**与**异步监控大盘实时刷新**。

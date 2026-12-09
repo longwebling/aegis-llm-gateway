@@ -53,6 +53,9 @@ public class ChatCompletionController {
         GatewayProperties.TenantConfig tenant = (GatewayProperties.TenantConfig)
                 exchange.getAttributes().get(GatewayConstants.TENANT_ATTR);
         Long tenantId = tenant != null ? tenant.getTenantId() : 0L;
+        // 供 GlobalExceptionHandler 补发本地拦截事件时获取模型与模式
+        exchange.getAttributes().put(GatewayConstants.MODEL_ATTR, request.getModel());
+        exchange.getAttributes().put(GatewayConstants.STREAM_ATTR, request.isStreamEnabled());
 
         // 1. 租户模型 ACL 校验
         validateModelAccess(tenant, request.getModel());

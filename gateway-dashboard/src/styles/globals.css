@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Aegis 设计令牌 —— Linear 极简暗黑。改品牌色只需改 --accent。 */
+@layer base {
+  :root {
+    --bg: 220 9% 3.5%;          /* #08090a */
+    --panel: 210 6% 6%;         /* #0f1011 */
+    --elevated: 220 5% 8.5%;    /* #141516 */
+    --line: 225 6% 13%;         /* #1f2023 */
+    --fg: 180 4% 97%;           /* #f7f8f8 */
+    --muted: 218 6% 57%;        /* #8a8f98 */
+    --subtle: 220 6% 39%;       /* #5c6069 */
+    --accent: 235 57% 60%;      /* #5e6ad2 */
+    --accent-soft: 235 77% 72%; /* #7c86f0 */
+    --ok: 151 42% 51%;          /* #4cb782 */
+    --warn: 45 87% 62%;         /* #f2c94c */
+    --bad: 0 79% 63%;           /* #eb5757 */
+    --info: 209 97% 65%;        /* #4ea7fc */
+    color-scheme: dark;
+  }
+
+  * { @apply border-line; }
+
+  html, body, #root { height: 100%; }
+
+  body {
+    @apply bg-bg text-fg font-sans antialiased;
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    font-size: 14px;
+  }
+
+  ::selection { background: hsl(var(--accent) / 0.35); }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: hsl(var(--line)); border-radius: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+
+@layer components {
+  .tnum { font-variant-numeric: tabular-nums; }
+  .panel { @apply rounded-xl border border-line bg-panel; }
+  .label { @apply text-[12px] font-medium text-muted; }
+  .focus-ring { @apply outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-0; }
+  .input {
+    @apply h-8 rounded-md border border-line bg-bg px-2.5 text-[13px] text-fg placeholder:text-subtle focus-ring transition-colors hover:border-subtle/60;
+  }
+  .grid-bg {
+    background-image:
+      linear-gradient(hsl(var(--line) / 0.5) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(var(--line) / 0.5) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+}
+
+/* 大屏模式（赛博指挥中心） */
+.cyber-grid {
+  background-image:
+    linear-gradient(rgba(0, 240, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.cyber-bracket { position: relative; }
+.cyber-bracket::before,
+.cyber-bracket::after { content: ''; position: absolute; width: 12px; height: 12px; border-color: #00f0ff; pointer-events: none; }
+.cyber-bracket::before { top: -1px; left: -1px; border-top: 2px solid; border-left: 2px solid; }
+.cyber-bracket::after { bottom: -1px; right: -1px; border-bottom: 2px solid; border-right: 2px solid; }
+.glow-c { text-shadow: 0 0 10px rgba(0, 240, 255, 0.75); }
+.glow-m { text-shadow: 0 0 10px rgba(255, 43, 214, 0.75); }
+.glow-g { text-shadow: 0 0 10px rgba(57, 255, 20, 0.6); }
+.glow-y { text-shadow: 0 0 10px rgba(255, 212, 0, 0.6); }
+
+/* Recharts 细节统一 */
+.recharts-cartesian-axis-tick-value { fill: hsl(var(--subtle)); font-size: 12px; }
+.recharts-tooltip-cursor { stroke: hsl(var(--line)); }

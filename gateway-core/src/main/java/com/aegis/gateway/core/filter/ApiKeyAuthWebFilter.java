@@ -2,6 +2,8 @@ package com.aegis.gateway.core.filter;
 
 import com.aegis.gateway.common.constant.GatewayConstants;
 import com.aegis.gateway.core.config.GatewayProperties;
+import com.aegis.gateway.core.observability.AsyncCallEventPublisher;
+import com.aegis.gateway.observability.event.LlmCallEvent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +39,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
 
     private final GatewayProperties gatewayProperties;
     private final ObjectMapper objectMapper;
+    private final AsyncCallEventPublisher eventPublisher;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -81,6 +84,11 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     }
 
     private Mono<Void> writeUnauthorized(ServerWebExchange exchange, String code, String message) {
+        Object start = exchange.getAttributes().get(GatewayConstants.START_NANOS_ATTR);
+        long latencyMs = start instanceof Long s ? (System.nanoTime() - s) / 1_000_000 : 0L;
+        eventPublisher.publish(LlmCallEvent.blocked(
+                String.valueOf(exchange.getAttributes().get(GatewayConstants.TRACE_ID_ATTR)), null, "-",
+                HttpStatus.UNAUTHORIZED.value(), false, latencyMs, LlmCallEvent.Stage.AUTH, code, message));
         exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
         byte[] bytes;
