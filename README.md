@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="gateway-dashboard/public/aegis.svg" width="68" height="68" alt="Aegis LLM Gateway Logo" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg" />
+  <img src="docs/assets/logo-light.svg" width="72" height="72" alt="Aegis LLM Gateway Owl Logo" />
+</picture>
 
 # Aegis LLM Gateway
 
