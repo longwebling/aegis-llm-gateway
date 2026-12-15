@@ -121,10 +121,13 @@ public class ChatCompletionController {
                                     }
                                 });
 
-                        // 5. 流式输出滑动窗口 PII 脱敏
+                        // 5. 流式输出滑动窗口 PII 脱敏（含右边界封口判定与最大滞留保护）
                         if (guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()) {
                             StreamingPiiRedactor redactor = new StreamingPiiRedactor(
-                                    guardrailService, objectMapper, guardrailCfg.getStreamWindowSize());
+                                    guardrailService,
+                                    objectMapper,
+                                    guardrailCfg.getStreamWindowSize(),
+                                    guardrailCfg.getStreamMaxHoldSize());
                             stream = redactor.apply(stream);
                         }
 

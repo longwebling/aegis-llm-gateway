@@ -168,13 +168,15 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>3. 跨 SSE Chunk 敏感信息滑动窗口脱敏（解决分块截断漏检）</b></summary>
+<summary><b>3. 跨 SSE Chunk 敏感信息滑动窗口脱敏与「右边界封口判定」状态机</b></summary>
 <br/>
 
-- **工程痛点**：上游流式吐字时，一个 11 位手机号 `13812345678` 常被拆分为 `"138"`、`1234"`、`"5678"` 多个独立 SSE Chunk，传统逐块正则匹配会 100% 漏检。
+- **工程痛点**：
+  1. **跨块截断漏检**：上游流式吐字时，11 位手机号 `13812345678` 常被拆分为 `"138"`、`"1234"`、`"5678"` 多个独立 SSE Chunk，逐块正则匹配 100% 漏检。
+  2. **前缀重叠与右边界过早替换漏洞**：河北/山西/内蒙古（`13/14/15` 开头）的 18 位身份证号，当前几个 Chunk 恰好在缓冲区末尾凑满前 11 位数字时，若立即原地执行正则替换，手机号规则末尾的 `(?!\d)` 会将“缓冲区暂未收完”误判为数字结束，提前改写为手机号并导致后 7 位身份证数字明文泄露；变长 `sk-` 密钥与多级域名邮箱也存在同样的截断泄漏隐患。
 - **实现方案**（[`GuardrailService.java`](gateway-core/src/main/java/com/aegis/gateway/core/guardrail/GuardrailService.java) & [`StreamingPiiRedactor.java`](gateway-core/src/main/java/com/aegis/gateway/core/guardrail/StreamingPiiRedactor.java)）：
-  - 利用 Reactor `concatMapIterable` 在输出流上维护 **24 字符尾部滑动缓冲窗口**（覆盖 11 位手机号、18 位身份证号及主流密钥前缀）。
-  - 每次新 Chunk 到达后先并入窗口整体执行 PII 掩码替换，仅向下游释放超出窗口长度的安全前缀；收到 `finish_reason` 或 `[DONE]` 时一次性安全 flush 尾缓冲，以极微小的缓冲代价换取流式零漏检。
+  - **长模式优先 + 右边界封口判定（Right-Boundary Settling）**：18 位身份证规则优先于 11 位手机号；流进行中仅对**右边界已被后续非匹配字符封口（`match.end() < buffer.length()`）**的完整命中执行原地掩码替换，任何紧贴缓冲区末尾的未决匹配或疑似敏感词前缀均冻结在缓冲区内等待后续 Chunk，直至分隔符到达或收到 `[DONE]` 统一 flush。
+  - **恒定内存上界保护**：结合 24 字符基础滑动窗口与 `stream-max-hold-size: 128` 最大滞留上限，确保极端无分隔符长文本下内存占用严格 `O(1)`。
 
 </details>
 

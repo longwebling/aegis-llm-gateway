@@ -12,34 +12,41 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 流式输出滑动窗口 PII 脱敏器（核心面试亮点）：
- * 解决手机号、身份证、API Key 在 SSE 流式吐字时被拆分到多个 Chunk 导致逐块正则漏检的问题。
- *
- * 原理：
- * - 维护一个固定长度的尾缓冲窗口（默认 24 字符，覆盖手机号 11 位与身份证 18 位）；
- * - 每次收到新 Chunk 文本后拼接到窗口末尾，先对整个窗口执行 PII 脱敏；
- * - 仅释放超出窗口长度的安全前缀，保留尾部窗口等待后续字符拼接；
- * - 收到 finish_reason 或 [DONE] 时 flush 剩余缓冲并输出。
+ * 流式输出滑动窗口 PII 脱敏器（含「右边界封口判定」状态机）：
+ * 1. 解决手机号、身份证、API Key、邮箱在 SSE 流式吐字时被拆分到多个 Chunk 导致逐块正则漏检的问题；
+ * 2. 通过右边界封口判定（Right-Boundary Settling），防止 13/14/15 开头的 18 位身份证在前 11 位刚抵达缓冲区末尾时
+ *    被误判为手机号提前替换（导致后 7 位泄露），同时防止变长 sk- 密钥与多级域名邮箱被提前截断；
+ * 3. 通过 maxHoldSize（默认 128 字符）限制单次最大滞留长度，保证任何极端无分隔符长串下内存严格 O(1)。
  */
 public class StreamingPiiRedactor {
 
     private static final int DEFAULT_WINDOW_SIZE = 24;
+    private static final int DEFAULT_MAX_HOLD_SIZE = 128;
 
     private final GuardrailService guardrailService;
     private final ObjectMapper objectMapper;
     private final int windowSize;
+    private final int maxHoldSize;
 
     private final StringBuilder buffer = new StringBuilder();
     private final AtomicReference<ObjectNode> lastTemplateChunk = new AtomicReference<>();
 
     public StreamingPiiRedactor(GuardrailService guardrailService, ObjectMapper objectMapper) {
-        this(guardrailService, objectMapper, DEFAULT_WINDOW_SIZE);
+        this(guardrailService, objectMapper, DEFAULT_WINDOW_SIZE, DEFAULT_MAX_HOLD_SIZE);
     }
 
     public StreamingPiiRedactor(GuardrailService guardrailService, ObjectMapper objectMapper, int windowSize) {
+        this(guardrailService, objectMapper, windowSize, Math.max(DEFAULT_MAX_HOLD_SIZE, windowSize * 2));
+    }
+
+    public StreamingPiiRedactor(GuardrailService guardrailService,
+                                ObjectMapper objectMapper,
+                                int windowSize,
+                                int maxHoldSize) {
         this.guardrailService = guardrailService;
         this.objectMapper = objectMapper;
-        this.windowSize = windowSize;
+        this.windowSize = Math.max(1, windowSize);
+        this.maxHoldSize = Math.max(this.windowSize, maxHoldSize);
     }
 
     public Flux<ServerSentEvent<String>> apply(Flux<ServerSentEvent<String>> upstream) {
@@ -52,7 +59,7 @@ public class StreamingPiiRedactor {
             return List.of(event);
         }
 
-        // 结束标志：先 flush 尾部缓冲再转发 [DONE]
+        // 结束标志：先全量 flush 尾部缓冲再转发 [DONE]
         if (GatewayConstants.SSE_DONE.equals(data.trim())) {
             List<ServerSentEvent<String>> out = new ArrayList<>();
             flushRemainingInto(out);
@@ -76,7 +83,7 @@ public class StreamingPiiRedactor {
             JsonNode contentNode = delta.path("content");
             String finishReason = firstChoice.path("finish_reason").asText(null);
 
-            // 若遇到 finish_reason 且没有新内容，先 flush 再放行尾帧
+            // 若遇到 finish_reason 且没有新内容，先全量 flush 再放行尾帧
             if (finishReason != null && !finishReason.isEmpty() && (contentNode.isMissingNode() || contentNode.isNull())) {
                 List<ServerSentEvent<String>> out = new ArrayList<>();
                 flushRemainingInto(out);
@@ -88,17 +95,32 @@ public class StreamingPiiRedactor {
                 lastTemplateChunk.set(objNode.deepCopy());
                 buffer.append(contentNode.asText());
 
-                // 对当前整个窗口做一次脱敏
-                String redacted = guardrailService.redactPii(buffer.toString());
+                // 仅对右边界已封口的完整命中执行脱敏，未决尾部冻结在 buffer 内等待后续 Chunk
+                GuardrailService.SettledRedactionResult settled = guardrailService.redactSettledPii(buffer.toString());
                 buffer.setLength(0);
-                buffer.append(redacted);
+                buffer.append(settled.text());
 
-                if (buffer.length() <= windowSize) {
-                    // 仍在安全窗口内，暂不释放，等待后续字符拼合
+                int windowLimit = buffer.length() - windowSize;
+                int emitLen = Math.min(windowLimit, settled.holdIndex());
+
+                // O(1) 内存上界兜底：极端超长连续无分隔符串超过 maxHoldSize 时强制推进并做一次兜底脱敏
+                if (buffer.length() - Math.max(0, emitLen) > maxHoldSize) {
+                    String forced = guardrailService.redactPii(buffer.toString());
+                    buffer.setLength(0);
+                    buffer.append(forced);
+                    emitLen = Math.max(0, buffer.length() - windowSize);
+                }
+
+                if (finishReason != null && !finishReason.isEmpty()) {
+                    List<ServerSentEvent<String>> out = new ArrayList<>();
+                    flushRemainingInto(out);
+                    return out;
+                }
+
+                if (emitLen <= 0) {
                     return List.of();
                 }
 
-                int emitLen = buffer.length() - windowSize;
                 String safePrefix = buffer.substring(0, emitLen);
                 buffer.delete(0, emitLen);
 
@@ -120,7 +142,10 @@ public class StreamingPiiRedactor {
 
         ObjectNode template = lastTemplateChunk.get();
         if (template != null && !finalSafe.isEmpty()) {
-            out.add(buildChunkEvent(template.deepCopy(), finalSafe));
+            ObjectNode copy = template.deepCopy();
+            ObjectNode firstChoice = (ObjectNode) copy.path("choices").get(0);
+            firstChoice.remove("finish_reason");
+            out.add(buildChunkEvent(copy, finalSafe));
         }
     }
 

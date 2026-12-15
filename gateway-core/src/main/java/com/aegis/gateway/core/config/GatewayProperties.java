@@ -76,6 +76,7 @@ public class GatewayProperties {
         private boolean redactInputPii = true;
         private boolean redactOutputPii = true;
         private int streamWindowSize = 24;
+        private int streamMaxHoldSize = 128;
     }
 
     @Data

@@ -48,6 +48,7 @@ aegis:
       redact-input-pii: true
       redact-output-pii: true
       stream-window-size: 24
+      stream-max-hold-size: 128
 
     tenants:
       - tenant-id: 1

@@ -100,6 +100,80 @@ class Week3FeaturesTest {
     }
 
     @Test
+    void streamingPiiRedactorDoesNotMisclassify13PrefixIdCardAsPhoneAt11thDigit() throws Exception {
+        // 河北 13 开头 18 位身份证：前 3 个数字块恰好在缓冲区末尾凑成 11 位数字 "13010219990"（符合手机号正则），
+        // 验证右边界封口判定不会提前将其误判为手机号导致后 7 位 "1011234" 泄露！
+        List<String> fragments = List.of("身份证：", "130102", "19990", "1011234", "，请核验。");
+        String actual = runStreamRedaction(fragments, 20);
+        assertEquals("身份证：130102********1234，请核验。", actual);
+    }
+
+    @Test
+    void streamingPiiRedactorFlushesIdCardAtEndOfStreamWithoutTrailingPunctuation() throws Exception {
+        // 模拟逐字符（1 char/chunk）吐出山西 14 开头带 X 校验位的 18 位身份证，且流末尾无任何标点直接 [DONE]
+        String raw = "证件14010519980506123X";
+        List<String> singleCharChunks = raw.chars().mapToObj(c -> String.valueOf((char) c)).toList();
+        String actual = runStreamRedaction(singleCharChunks, 24);
+        assertEquals("证件140105********123X", actual);
+    }
+
+    @Test
+    void streamingPiiRedactorHoldsLongApiKeyBeyondWindowWithoutLeakingTail() throws Exception {
+        // 41 位长密钥：在第 15 位（sk- + 12 字符）切分且总长超过 20 字符窗口，验证不会提前替换导致尾部密钥泄露
+        List<String> fragments = List.of(
+                "密钥",
+                "sk-1234567890ab",
+                "cdef1234567890",
+                "abcdef123456，妥善保管"
+        );
+        String actual = runStreamRedaction(fragments, 20);
+        assertEquals("密钥sk-****REDACTED****，妥善保管", actual);
+    }
+
+    @Test
+    void streamingPiiRedactorHandlesSplitMultiLevelDomainEmailAndLeaves19DigitOrderIdIntact() throws Exception {
+        // 多级域名邮箱在 ".co" 与 "." 处跨块切分 + 19 位普通订单号（不该被误伤为身份证或手机号）
+        List<String> fragments = List.of(
+                "邮箱 alice@company.co",
+                "m.",
+                "cn 以及订单号1301021999010112345结束"
+        );
+        String actual = runStreamRedaction(fragments, 24);
+        assertEquals("邮箱 al***@company.com.cn 以及订单号1301021999010112345结束", actual);
+    }
+
+    private String runStreamRedaction(List<String> fragments, int windowSize) throws Exception {
+        Flux<ServerSentEvent<String>> upstream = Flux.concat(
+                Flux.fromIterable(fragments).map(frag -> ServerSentEvent.<String>builder()
+                        .data("{\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + frag + "\"}}]}")
+                        .build()),
+                Flux.just(
+                        ServerSentEvent.<String>builder()
+                                .data("{\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}")
+                                .build(),
+                        ServerSentEvent.<String>builder().data("[DONE]").build()
+                )
+        );
+
+        StreamingPiiRedactor redactor = new StreamingPiiRedactor(guardrailService, objectMapper, windowSize, 128);
+        List<ServerSentEvent<String>> emitted = redactor.apply(upstream).collectList().block();
+        assertNotNull(emitted);
+
+        StringBuilder reconstructed = new StringBuilder();
+        for (ServerSentEvent<String> ev : emitted) {
+            if ("[DONE]".equals(ev.data())) {
+                continue;
+            }
+            JsonNode root = objectMapper.readTree(ev.data());
+            JsonNode content = root.path("choices").get(0).path("delta").path("content");
+            if (content.isTextual()) {
+                reconstructed.append(content.asText());
+            }
+        }
+        return reconstructed.toString();
+    }
+
+    @Test
     void semanticCacheHitsSimilarPromptAndSkipsMultiTurnOrHighTemp() {
         GatewayProperties props = new GatewayProperties();
         props.getSemanticCache().setEnabled(true);
