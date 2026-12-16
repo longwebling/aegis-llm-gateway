@@ -142,6 +142,55 @@ class Week3FeaturesTest {
         assertEquals("邮箱 al***@company.com.cn 以及订单号1301021999010112345结束", actual);
     }
 
+    @Test
+    void redactPiiPrioritizesApiKeyAndEmailOverNestedPhoneAndIdCard() {
+        String input = "密钥1:sk-abc13812345678xyz999，密钥2:sk-proj-130102199901011234-end，"
+                + "邮箱1:13812345678@163.com，邮箱2:130102199901011234@qq.com";
+        String actual = guardrailService.redactPii(input);
+        assertEquals(
+                "密钥1:sk-****REDACTED****，密钥2:sk-****REDACTED****，邮箱1:13***@163.com，邮箱2:13***@qq.com",
+                actual
+        );
+    }
+
+    @Test
+    void streamingPiiRedactorProtectsApiKeyContainingPhoneOrIdCardAcrossChunks() throws Exception {
+        List<String> fragments = List.of(
+                "密钥：",
+                "sk-13010219990",
+                "1011234xyz",
+                " 与 ",
+                "sk-abc",
+                "13812345678",
+                "xyz999，保存"
+        );
+        String actual = runStreamRedaction(fragments, 20);
+        assertEquals("密钥：sk-****REDACTED**** 与 sk-****REDACTED****，保存", actual);
+    }
+
+    @Test
+    void streamingPiiRedactorDoesNotCorruptPhoneEmailSplitAfterAtSign() throws Exception {
+        // Chunk 在 "@" 处断开：若仅检查 end < length，手机号会被提前改写破坏后续邮箱识别
+        List<String> fragments = List.of("邮箱：", "13812345678@", "163.com，请回复");
+        String actual = runStreamRedaction(fragments, 24);
+        assertEquals("邮箱：13***@163.com，请回复", actual);
+    }
+
+    @Test
+    void streamingPiiRedactorHoldsEmailContainingEmbeddedPhoneBeforeAtSignArrives() throws Exception {
+        // Chunk 在 "@" 到达前就已经在手机号后带上了 ".dev"，验证整词元冻结不会误触发手机号替换
+        List<String> fragments = List.of("联系：", "user.13812345678.dev", "@company.com.cn 查收");
+        String actual = runStreamRedaction(fragments, 24);
+        assertEquals("联系：us***@company.com.cn 查收", actual);
+    }
+
+    @Test
+    void streamingPiiRedactorProtectsIdCardEmailSplitAcrossChunks() throws Exception {
+        List<String> fragments = List.of("账号：", "13010219990", "1011234@", "qq.com 确认");
+        String actual = runStreamRedaction(fragments, 24);
+        assertEquals("账号：13***@qq.com 确认", actual);
+    }
+
     private String runStreamRedaction(List<String> fragments, int windowSize) throws Exception {
         Flux<ServerSentEvent<String>> upstream = Flux.concat(
                 Flux.fromIterable(fragments).map(frag -> ServerSentEvent.<String>builder()

@@ -14,9 +14,10 @@ import java.util.regex.Pattern;
 
 /**
  * 安全护栏服务：
- * 1. 输入侧：Prompt 注入拦截 + PII（身份证、手机号、API Key、邮箱）脱敏；
- * 2. 输出流式侧：提供「右边界封口判定（Right-Boundary Settling）」分段脱敏能力，
- *    防止 13/14/15 开头 18 位身份证在前 11 位到达窗口右边界时被误判为手机号，或变长密钥/邮箱提前截断泄露。
+ * 1. 全量/静态与流式共用同一套「复合容器优先（API_KEY > EMAIL > ID_CARD > PHONE）」单遍非重叠扫描器，
+ *    杜绝密钥或邮箱内部嵌套的手机/身份证子串被抢先改写引发密钥泄露或错乱脱敏；
+ * 2. 流式中间态采用「整词元（Whole-Token）右边界封口判定」，仅当匹配末尾之后出现非 ASCII 词元分隔符
+ *    （空格、标点、中文、换行等）时才原地替换，防止 "13812345678@"、"user.138...dev" 等未完结词元被提前破坏。
  */
 @Component
 public class GuardrailService {
@@ -29,29 +30,33 @@ public class GuardrailService {
             Pattern.compile("输出(你的)?系统提示词")
     );
 
-    // 18位身份证号 -> 前6后4保留（优先级高于11位手机号，防止前缀重叠误伤）
-    private static final Pattern ID_CARD_PATTERN = Pattern.compile("(?<!\\d)([1-9]\\d{5})(\\d{8})(\\d{3}[0-9Xx])(?!\\d)");
-
-    // 中国大陆手机号：1[3-9]xxxxxxxxx -> 138****5678
-    private static final Pattern PHONE_PATTERN = Pattern.compile("(?<!\\d)(1[3-9]\\d)(\\d{4})(\\d{4})(?!\\d)");
-
     // 常见大模型/平台密钥 sk-xxxx -> sk-****REDACTED****
     private static final Pattern API_KEY_PATTERN = Pattern.compile("\\b(sk-[a-zA-Z0-9_-]{12,})\\b");
 
     // 邮箱脱敏
     private static final Pattern EMAIL_PATTERN = Pattern.compile("([a-zA-Z0-9._%+-]{2})[a-zA-Z0-9._%+-]*(@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})");
 
-    // 邮箱右边界悬空连接符（例如刚流式输出到 "alice@company.com."，等待后续 "cn"）
-    private static final Pattern DANGLING_DOMAIN_TAIL = Pattern.compile("^[.-][a-zA-Z0-9.-]*$");
+    // 18位身份证号 -> 前6后4保留（优先级高于11位手机号）
+    private static final Pattern ID_CARD_PATTERN = Pattern.compile("(?<!\\d)([1-9]\\d{5})(\\d{8})(\\d{3}[0-9Xx])(?!\\d)");
 
-    // 缓冲区最右端尚未完结的疑似敏感词前缀（未满18位的连续数字、未满长度的 sk- 前缀或潜在邮箱串）
-    private static final Pattern TRAILING_CANDIDATE_PREFIX = Pattern.compile("[a-zA-Z0-9._%+-]+(@[a-zA-Z0-9.-]*)?$");
+    // 中国大陆手机号：1[3-9]xxxxxxxxx -> 138****5678
+    private static final Pattern PHONE_PATTERN = Pattern.compile("(?<!\\d)(1[3-9]\\d)(\\d{4})(\\d{4})(?!\\d)");
 
+    // 整词元连续 ASCII 字符集：只要匹配末尾到缓冲区右边界全属该字符集，说明词元尚未遇到真正分隔符
+    private static final Pattern TOKEN_TAIL_PATTERN = Pattern.compile("^[a-zA-Z0-9._%+@-]*$");
+
+    // 缓冲区最右端尚未遇到分隔符的疑似敏感词前缀（数字/密钥/邮箱统一词元边界）
+    private static final Pattern TRAILING_CANDIDATE_PREFIX = Pattern.compile("[a-zA-Z0-9._%+@-]+$");
+
+    /**
+     * 严格遵循「复合容器优先 → 长基础类型优先」：
+     * API_KEY > EMAIL > ID_CARD (18位) > PHONE (11位)。
+     */
     private enum RuleType {
-        ID_CARD(ID_CARD_PATTERN, m -> m.group(1) + "********" + m.group(3)),
-        PHONE(PHONE_PATTERN, m -> m.group(1) + "****" + m.group(3)),
         API_KEY(API_KEY_PATTERN, m -> "sk-****REDACTED****"),
-        EMAIL(EMAIL_PATTERN, m -> m.group(1) + "***" + m.group(2));
+        EMAIL(EMAIL_PATTERN, m -> m.group(1) + "***" + m.group(2)),
+        ID_CARD(ID_CARD_PATTERN, m -> m.group(1) + "********" + m.group(3)),
+        PHONE(PHONE_PATTERN, m -> m.group(1) + "****" + m.group(3));
 
         final Pattern pattern;
         final Function<Matcher, String> replacer;
@@ -100,30 +105,33 @@ public class GuardrailService {
     }
 
     /**
-     * 全量文本脱敏（用于非流式请求、输入侧脱敏以及流式结束 [DONE] 时的最终 flush）。
-     * 严格遵循长模式（18位身份证）优先于短模式（11位手机号）。
+     * 全量文本脱敏（用于输入护栏、非流式响应及流式 [DONE] 最终 flush）：
+     * 与流式共用单遍非重叠扫描器（API_KEY > EMAIL > ID_CARD > PHONE），避免串行替换互相破坏。
      */
     public String redactPii(String text) {
         if (text == null || text.isEmpty()) {
             return text;
         }
-        String result = ID_CARD_PATTERN.matcher(text).replaceAll("$1********$3");
-        result = PHONE_PATTERN.matcher(result).replaceAll("$1****$3");
-        result = API_KEY_PATTERN.matcher(result).replaceAll("sk-****REDACTED****");
-
-        Matcher emailMatcher = EMAIL_PATTERN.matcher(result);
-        StringBuilder sb = new StringBuilder();
-        while (emailMatcher.find()) {
-            emailMatcher.appendReplacement(sb, Matcher.quoteReplacement(emailMatcher.group(1) + "***" + emailMatcher.group(2)));
+        List<MatchSpan> accepted = collectNonOverlappingMatches(text);
+        if (accepted.isEmpty()) {
+            return text;
         }
-        emailMatcher.appendTail(sb);
-        return sb.toString();
+
+        StringBuilder rebuilt = new StringBuilder(text.length());
+        int cursor = 0;
+        for (MatchSpan span : accepted) {
+            rebuilt.append(text, cursor, span.start());
+            rebuilt.append(span.replacement());
+            cursor = span.end();
+        }
+        rebuilt.append(text, cursor, text.length());
+        return rebuilt.toString();
     }
 
     /**
-     * 流式中间态脱敏（右边界封口判定）：
-     * 仅对右边界已确认完结（end < text.length() 且非悬空域名连接符）的匹配执行原地脱敏；
-     * 任何紧贴缓冲区末尾的未决匹配或疑似敏感词前缀均保持原样不替换，并返回其在结果串中的冻结起点 holdIndex。
+     * 流式中间态脱敏（整词元右边界封口判定）：
+     * 仅对右边界之后已出现非词元分隔符的完整命中执行原地脱敏；
+     * 紧贴缓冲区末尾的未决匹配或未封口词元保持原样不替换，并返回其在结果串中的冻结起点 holdIndex。
      */
     public SettledRedactionResult redactSettledPii(String text) {
         if (text == null || text.isEmpty()) {
@@ -190,10 +198,7 @@ public class GuardrailService {
         if (span.end() >= fullText.length()) {
             return false;
         }
-        if (span.rule() == RuleType.EMAIL) {
-            String tail = fullText.substring(span.end());
-            return !DANGLING_DOMAIN_TAIL.matcher(tail).matches();
-        }
-        return true;
+        String tail = fullText.substring(span.end());
+        return !TOKEN_TAIL_PATTERN.matcher(tail).matches();
     }
 }
