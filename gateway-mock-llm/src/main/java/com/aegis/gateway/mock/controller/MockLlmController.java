@@ -4,6 +4,8 @@ import com.aegis.gateway.common.constant.GatewayConstants;
 import com.aegis.gateway.common.dto.ChatCompletionRequest;
 import com.aegis.gateway.common.dto.ChatCompletionResponse;
 import com.aegis.gateway.common.dto.ChatMessage;
+import com.aegis.gateway.common.dto.EmbeddingRequest;
+import com.aegis.gateway.common.dto.EmbeddingResponse;
 import com.aegis.gateway.common.dto.Usage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -108,6 +110,49 @@ public class MockLlmController {
                 .build();
 
         return Mono.just(response).delayElement(Duration.ofMillis(ttftMs));
+    }
+
+    @PostMapping(value = "/embeddings", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<EmbeddingResponse> embeddings(@RequestBody EmbeddingRequest request) {
+        if (errorRate > 0 && ThreadLocalRandom.current().nextDouble() < errorRate) {
+            return Mono.error(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Mock 429 rate limit triggered"));
+        }
+        List<String> inputs = new java.util.ArrayList<>();
+        if (request.getInput() instanceof String s) {
+            inputs.add(s);
+        } else if (request.getInput() instanceof List<?> list) {
+            for (Object item : list) {
+                inputs.add(item == null ? "" : item.toString());
+            }
+        } else {
+            inputs.add(String.valueOf(request.getInput()));
+        }
+
+        int dims = request.getDimensions() != null && request.getDimensions() > 0 ? Math.min(request.getDimensions(), 512) : 16;
+        List<EmbeddingResponse.EmbeddingData> data = new java.util.ArrayList<>(inputs.size());
+        int totalTokens = 0;
+        for (int idx = 0; idx < inputs.size(); idx++) {
+            String text = inputs.get(idx);
+            totalTokens += Math.max(1, text.length() / 2);
+            List<Double> vec = new java.util.ArrayList<>(dims);
+            int seed = text.hashCode();
+            for (int d = 0; d < dims; d++) {
+                vec.add(Math.sin(seed * 0.001 + d) * 0.5);
+            }
+            data.add(EmbeddingResponse.EmbeddingData.builder()
+                    .object("embedding")
+                    .index(idx)
+                    .embedding(vec)
+                    .build());
+        }
+
+        EmbeddingResponse resp = EmbeddingResponse.builder()
+                .object("list")
+                .model(request.getModel())
+                .data(data)
+                .usage(Usage.builder().promptTokens(totalTokens).totalTokens(totalTokens).build())
+                .build();
+        return Mono.just(resp).delayElement(Duration.ofMillis(Math.min(ttftMs, 50)));
     }
 
     private Flux<ServerSentEvent<String>> buildStreamResponse(String id, long created, String model, String reply) {

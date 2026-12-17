@@ -63,9 +63,11 @@ const axisProps = {
   minTickGap: 40,
 } as const
 
-/** 吞吐：成功 / 上游失败 / 本地拦截 堆叠面积 */
+/** 吞吐：成功 / 本地拦截 / 上游失败 独立面积曲线（避免 0 值堆叠线覆盖成功蓝线） */
 export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; height?: number }) {
   const rows = toRows(data)
+  const hasBlocked = rows.some((r) => r.blocked > 0)
+  const hasErrors = rows.some((r) => r.errors > 0)
   return (
     <ResponsiveContainer width="100%" height={height}>
       <AreaChart data={rows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
@@ -75,21 +77,48 @@ export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; hei
             <stop offset="1" stopColor={C.accent} stopOpacity={0} />
           </linearGradient>
           <linearGradient id="gBad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.bad} stopOpacity={0.5} />
-            <stop offset="1" stopColor={C.bad} stopOpacity={0.05} />
+            <stop offset="0" stopColor={C.bad} stopOpacity={0.4} />
+            <stop offset="1" stopColor={C.bad} stopOpacity={0} />
           </linearGradient>
           <linearGradient id="gWarn" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.warn} stopOpacity={0.45} />
-            <stop offset="1" stopColor={C.warn} stopOpacity={0.05} />
+            <stop offset="0" stopColor={C.warn} stopOpacity={0.35} />
+            <stop offset="1" stopColor={C.warn} stopOpacity={0} />
           </linearGradient>
         </defs>
         <CartesianGrid vertical={false} stroke={C.grid} />
         <XAxis dataKey="t" tickFormatter={hhmm} {...axisProps} />
         <YAxis allowDecimals={false} {...axisProps} width={44} />
         <Tooltip content={<ChartTooltip unit="n" />} />
-        <Area type="monotone" dataKey="success" name="成功" stackId="1" stroke={C.accent} strokeWidth={1.5} fill="url(#gSuccess)" isAnimationActive={false} />
-        <Area type="monotone" dataKey="blocked" name="本地拦截" stackId="1" stroke={C.warn} strokeWidth={1.2} fill="url(#gWarn)" isAnimationActive={false} />
-        <Area type="monotone" dataKey="errors" name="上游失败" stackId="1" stroke={C.bad} strokeWidth={1.2} fill="url(#gBad)" isAnimationActive={false} />
+        <Area
+          type="monotone"
+          dataKey="success"
+          name="成功"
+          stroke={C.accent}
+          strokeWidth={1.8}
+          fill="url(#gSuccess)"
+          activeDot={{ r: 3.5 }}
+          isAnimationActive={false}
+        />
+        <Area
+          type="monotone"
+          dataKey="blocked"
+          name="本地拦截"
+          stroke={C.warn}
+          strokeWidth={hasBlocked ? 1.5 : 0}
+          fill={hasBlocked ? 'url(#gWarn)' : 'none'}
+          activeDot={hasBlocked ? { r: 3 } : false}
+          isAnimationActive={false}
+        />
+        <Area
+          type="monotone"
+          dataKey="errors"
+          name="上游失败"
+          stroke={C.bad}
+          strokeWidth={hasErrors ? 1.5 : 0}
+          fill={hasErrors ? 'url(#gBad)' : 'none'}
+          activeDot={hasErrors ? { r: 3 } : false}
+          isAnimationActive={false}
+        />
       </AreaChart>
     </ResponsiveContainer>
   )

@@ -1,5 +1,7 @@
 package com.aegis.gateway.observability.event;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -9,6 +11,7 @@ import java.time.Instant;
  * {@code stage} 表示请求在网关链路中完成/止步于哪一层，用于监控大盘的实时链路动画与拦截分布统计；
  * {@code errorCode} 为网关标准错误码（如 PROMPT_INJECTION_DETECTED / RPM_LIMIT_EXCEEDED）。
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record LlmCallEvent(
         String traceId,
         Long tenantId,

@@ -40,9 +40,19 @@ public class ChatCompletionRequest {
     @JsonProperty("stream_options")
     private Map<String, Object> streamOptions;
 
+    /** OpenAI 协议工具定义列表（供 Spring AI / LangChain / Multi-Agent Tool Calling 透传） */
+    private List<Map<String, Object>> tools;
+
+    @JsonProperty("tool_choice")
+    private Object toolChoice;
+
     private String user;
 
     public boolean isStreamEnabled() {
         return Boolean.TRUE.equals(stream);
+    }
+
+    public boolean hasTools() {
+        return tools != null && !tools.isEmpty();
     }
 }

@@ -3,6 +3,8 @@ package com.aegis.gateway.core.router;
 import com.aegis.gateway.common.constant.GatewayConstants;
 import com.aegis.gateway.common.dto.ChatCompletionRequest;
 import com.aegis.gateway.common.dto.ChatCompletionResponse;
+import com.aegis.gateway.common.dto.EmbeddingRequest;
+import com.aegis.gateway.common.dto.EmbeddingResponse;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.observability.AsyncCallEventPublisher;
 import com.aegis.gateway.observability.event.LlmCallEvent;
@@ -78,6 +80,57 @@ public class ResilientLlmOrchestrator {
                                                            Consumer<String> onReplyCompleted) {
         List<ProviderChannelConfig> candidates = dynamicRouter.resolveCandidateChannels(request.getModel());
         return tryStreamCandidate(traceId, tenantId, request, candidates, 0, onActualTokens, onReplyCompleted);
+    }
+
+    public Mono<EmbeddingResponse> executeEmbeddings(String traceId,
+                                                     Long tenantId,
+                                                     EmbeddingRequest request,
+                                                     IntConsumer onActualTokens) {
+        List<ProviderChannelConfig> candidates = dynamicRouter.resolveCandidateChannels(request.getModel());
+        return tryEmbeddingCandidate(traceId, tenantId, request, candidates, 0, onActualTokens);
+    }
+
+    private Mono<EmbeddingResponse> tryEmbeddingCandidate(String traceId,
+                                                          Long tenantId,
+                                                          EmbeddingRequest request,
+                                                          List<ProviderChannelConfig> candidates,
+                                                          int index,
+                                                          IntConsumer onActualTokens) {
+        ProviderChannelConfig channel = candidates.get(index);
+        LlmProviderAdapter adapter = providerRegistry.getAdapter(channel.getProviderType());
+        CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("channel-" + channel.getChannelName());
+        long startNanos = System.nanoTime();
+
+        return adapter.embeddings(channel, request)
+                .transformDeferred(CircuitBreakerOperator.of(cb))
+                .doOnSuccess(resp -> {
+                    long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
+                    int promptTokens = resp != null && resp.getUsage() != null && resp.getUsage().getPromptTokens() != null
+                            ? resp.getUsage().getPromptTokens() : 0;
+                    int totalTokens = resp != null && resp.getUsage() != null && resp.getUsage().getTotalTokens() != null
+                            ? resp.getUsage().getTotalTokens() : promptTokens;
+                    if (totalTokens > 0) {
+                        onActualTokens.accept(totalTokens);
+                    }
+                    BigDecimal cost = AsyncCallEventPublisher.calculateCost(channel, promptTokens, 0);
+                    publishEvent(new LlmCallEvent(traceId, tenantId, request.getModel(), channel.getChannelName(),
+                            200, false, totalMs, totalMs, promptTokens, 0, cost, false, null, Instant.now()));
+                    log.info("[traceId={}] Embeddings succeeded | model={} -> channel={} | total={}ms | tokens={}",
+                            traceId, request.getModel(), channel.getChannelName(), totalMs, totalTokens);
+                })
+                .onErrorResume(ex -> {
+                    if (index + 1 < candidates.size() && isRetryableForFailover(ex)) {
+                        log.warn("[traceId={}] Embedding channel [{}] failed ({}), failing over to [{}]",
+                                traceId, channel.getChannelName(), ex.getMessage(), candidates.get(index + 1).getChannelName());
+                        return tryEmbeddingCandidate(traceId, tenantId, request, candidates, index + 1, onActualTokens);
+                    }
+                    long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
+                    Throwable finalErr = wrapFinalError(ex);
+                    int status = finalErr instanceof GatewayException ge ? ge.getHttpStatus() : 502;
+                    publishEvent(new LlmCallEvent(traceId, tenantId, request.getModel(), channel.getChannelName(),
+                            status, false, -1, totalMs, 0, 0, BigDecimal.ZERO, false, finalErr.getMessage(), Instant.now()));
+                    return Mono.error(finalErr);
+                });
     }
 
     private Mono<ChatCompletionResponse> tryChatCandidate(String traceId,

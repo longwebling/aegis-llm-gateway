@@ -93,7 +93,7 @@
 
 ## ⚡ 3 行代码无缝接入
 
-网关对外 100% 兼容 OpenAI `/v1/chat/completions` 标准协议。任何现有业务代码、Agent 框架（Spring AI / LangChain / Cursor / ChatBox）**仅需替换 `base_url` 与平台签发的 `api_key`**，即可透明获得限流、容灾、脱敏、语义缓存与成本可观测能力：
+网关对外 100% 兼容 OpenAI `/v1/chat/completions`（含 **Tool Calling `tools`/`tool_calls`** 与 **DeepSeek R1 `reasoning_content`** 透传）及 `/v1/embeddings` 标准协议。任何现有业务代码、Agent 框架（Spring AI / LangChain / Cursor / ChatBox）**仅需替换 `base_url` 与平台签发的 `api_key`**，即可透明获得限流、容灾、脱敏、语义缓存与成本可观测能力：
 
 ```python
 from openai import OpenAI
@@ -128,7 +128,7 @@ flowchart LR
     Cache -- "HIT (相似度达标)" --> Replay["模拟 SSE 流式回放<br/>毫秒级 TTFT / 0 Token 成本"]
     Cache -- "MISS / 跳过" --> Limit["5. 双维度令牌桶<br/>Redis + Lua (RPM + 预扣 TPM)"]
 
-    Limit --> Router["6. 动态路由与熔断<br/>WEIGHT / COST + 首字前 Failover"]
+    Limit --> Router["6. 动态路由与熔断<br/>WEIGHT / COST / LATENCY + 首字前 Failover"]
     Router --> Stream["7. WebClient 流式透传<br/>24 字符滑动窗口脱敏 & doOnCancel 止损"]
 
     Stream --> Upstream[("上游模型池<br/>DeepSeek / Qwen / OpenAI / Mock")]
@@ -162,7 +162,7 @@ flowchart LR
 
 - **工程痛点**：流式生成中途若上游网络抖动断流，若盲目切换备用模型重新生成，会导致客户端已渲染的前半段文字与新模型吐出的文本严重错位拼接。
 - **实现方案**（[`DynamicRouter.java`](gateway-core/src/main/java/com/aegis/gateway/core/router/DynamicRouter.java) & [`ResilientLlmOrchestrator.java`](gateway-core/src/main/java/com/aegis/gateway/core/router/ResilientLlmOrchestrator.java)）：
-  - 支持 `WEIGHT`（加权随机负载均衡）与 `COST`（按输入+输出千 Token 单价自动选最经济主通道）策略，并为每个通道绑定独立 Resilience4j `CircuitBreaker`。
+  - 支持 `WEIGHT`（加权随机负载均衡）、`COST`（按输入+输出千 Token 单价自动选最经济主通道）与 `LATENCY`（结合实时通道平均延迟动态选路，冷启动通道自动探针）三种路由策略，并为每个通道绑定独立 Resilience4j `CircuitBreaker`。
   - 通过 `AtomicBoolean firstTokenEmitted` 严守状态边界：**仅在建连阶段或首字（TTFT）吐出前**遇到超时、429、5xx 或熔断器打开时，无感 Failover 至备用通道；**一旦首字已发出**，中途异常绝不重头切流，而是优雅下发标准 `MID_STREAM_ERROR` 事件并记录异常审计。
 
 </details>
@@ -187,7 +187,7 @@ flowchart LR
 
 - **实现方案**（[`SemanticCacheService.java`](gateway-core/src/main/java/com/aegis/gateway/core/cache/SemanticCacheService.java) & [`LocalHashEmbeddingService.java`](gateway-core/src/main/java/com/aegis/gateway/core/cache/LocalHashEmbeddingService.java)）：
   - 抽象 [`EmbeddingService.java`](gateway-core/src/main/java/com/aegis/gateway/core/cache/EmbeddingService.java) 接口，默认提供零外部依赖的 1/2/3-gram 特征哈希 + L2 归一化向量检索（生产可无缝替换为 BGE-M3 / OpenAI Embeddings + Redis Stack HNSW 索引）。
-  - **严格防误命中红线**：多轮上下文对话（`messages.size() > 2`）、高随机性采样（`temperature > 0.3`）或显式声明 `X-Aegis-No-Cache: true` 的请求一律跳过缓存，杜绝答非所问。
+  - **严格防误命中红线**：多轮上下文对话（`messages.size() > 2`）、高随机性采样（`temperature > 0.3`）、携带 Tool Calling 工具定义（`tools` 非空）或显式声明 `X-Aegis-No-Cache: true` 的请求一律跳过缓存，杜绝答非所问。
   - **协议透明回放**：流式请求命中缓存时自动切片模拟标准 OpenAI SSE 帧序列与 `[DONE]` 尾帧，并在响应头标注 `X-Aegis-Cache: HIT`。
 
 </details>
@@ -202,15 +202,13 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>6. 核心持久化数据模型（MySQL 8 治理表结构）</b></summary>
+<summary><b>6. MySQL 8 R2DBC 响应式持久化、动态热刷新与 Kafka 异步批量落盘</b></summary>
 <br/>
 
-完整建表脚本与索引定义见 [`deploy/sql/init.sql`](deploy/sql/init.sql)，核心由 5 张表支撑多租户治理闭环：
-- `tenant`：租户主体、月度预算上限及 RPM / TPM 配额；
-- `api_key`：SHA-256 哈希后的平台凭证（`sk-aegis-xxx`）、过期时间与授权逻辑模型列表；
-- `model_channel`：上游厂商通道配置、加密真实密钥、权重及输入/输出千 Token 单价；
-- `route_rule`：逻辑模型别名（如 `fast-chat` / `reasoning-pro`）、路由策略（`WEIGHT` / `COST`）、主备通道池与缓存开关；
-- `llm_call_log`：全链路异步调用与计费审计明细（TraceId、TTFT、总耗时、Token 消耗、费用与异常归因）。
+完整建表脚本与索引定义见 [`deploy/sql/init.sql`](deploy/sql/init.sql)，全链路采用 **Spring Data R2DBC（`r2dbc-mysql`）** 非阻塞读写，严禁阻塞 Netty EventLoop：
+- **5 张治理表全落地**：`tenant`、`api_key`（仅存 SHA-256 哈希）、`model_channel`、`route_rule`、`llm_call_log`。
+- **在线动态管理与热刷新**：[`AdminManagementController.java`](gateway-admin/src/main/java/com/aegis/gateway/admin/controller/AdminManagementController.java) 提供 `/admin/manage/{tenants,api-keys,channels,routes,logs}` 完整 CRUD，任何配置变更后自动通过 [`DynamicConfigSyncService.java`](gateway-core/src/main/java/com/aegis/gateway/core/config/DynamicConfigSyncService.java) 热更新网关内存路由与凭证快照，无需重启。
+- **Kafka 削峰与批量入库**：[`CallLogBatchWriter.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/sink/CallLogBatchWriter.java) 支持每 20 条或 2 秒定时批量 `saveAll` 写入 `llm_call_log`；开启 `KAFKA_ENABLED=true` 时自动切换经 [`KafkaCallLogProducer.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/kafka/KafkaCallLogProducer.java) 与 [`KafkaCallLogConsumer.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/kafka/KafkaCallLogConsumer.java) 异步削峰消费落盘。
 
 </details>
 
@@ -282,8 +280,8 @@ aegis-llm-gateway/
 ├── gateway-common/          # OpenAI 兼容协议 DTO、全局异常体系与上下文常量
 ├── gateway-provider/        # 多厂商响应式 Adapter（OpenAI / DeepSeek / Qwen / Mock 统一适配）
 ├── gateway-core/            # WebFlux 核心网关（鉴权、滑动窗口脱敏、语义缓存、Lua 双桶限流、Resilience4j 容灾）
-├── gateway-observability/   # 异步审计事件模型、10s 环形时间分桶直方图与多维指标聚合存储
-├── gateway-admin/           # 管理面扩展模块骨架
+├── gateway-observability/   # 异步审计事件模型、10s 环形分桶直方图、R2DBC 批量落盘与 Kafka 生产/消费链路
+├── gateway-admin/           # 租户/API Key 签发吊销/通道/路由动态 CRUD 与历史审计日志查询接口
 ├── gateway-mock-llm/        # 离线压测与混沌故障注入专用 Mock LLM 服务（支持动态调整 429 故障率）
 ├── gateway-dashboard/       # React 18 + TypeScript + Tailwind + Recharts 实时可观测与 Playground 控制台
 ├── benchmark/               # JDK 21 虚拟线程压测器与 k6 负载测试脚本

@@ -1,10 +1,16 @@
 package com.aegis.gateway.core.observability;
 
+import com.aegis.gateway.core.config.DynamicConfigSyncService;
+import com.aegis.gateway.core.config.GatewayProperties;
 import com.aegis.gateway.observability.event.LlmCallEvent;
+import com.aegis.gateway.observability.kafka.KafkaCallLogProducer;
+import com.aegis.gateway.observability.sink.CallLogBatchWriter;
 import com.aegis.gateway.observability.store.ObservabilityMetricsStore;
 import com.aegis.gateway.provider.model.ProviderChannelConfig;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -17,8 +23,8 @@ import java.util.concurrent.Executors;
 
 /**
  * 主链路零阻塞的异步事件发布器：
- * 通过独立单线程队列异步记录调用指标与费用，并将事件广播至实时 SSE 订阅者（监控大盘链路动画/审计流）；
- * 后续可扩展转发至 Kafka Topic 落盘 MySQL。
+ * 1. 实时写入内存 ObservabilityMetricsStore + 广播至 directBestEffort SSE 热流（驱动大盘拓扑动画与 P50/P95 分桶）；
+ * 2. 开启 Kafka 时投递至 Kafka Topic 异步削峰消费入库；未开启 Kafka 但开启 MySQL 持久化时直接异步批量落盘 llm_call_log。
  */
 @Slf4j
 @Component
@@ -27,6 +33,10 @@ public class AsyncCallEventPublisher {
     private static final BigDecimal ONE_THOUSAND = BigDecimal.valueOf(1000);
 
     private final ObservabilityMetricsStore metricsStore = new ObservabilityMetricsStore();
+    private final GatewayProperties gatewayProperties;
+    private final KafkaCallLogProducer kafkaProducer;
+    private final CallLogBatchWriter batchWriter;
+
     private final ExecutorService asyncExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "aegis-observability-worker");
         t.setDaemon(true);
@@ -39,6 +49,26 @@ public class AsyncCallEventPublisher {
      */
     private final Sinks.Many<LlmCallEvent> liveSink = Sinks.many().multicast().directBestEffort();
 
+    public AsyncCallEventPublisher() {
+        this.gatewayProperties = null;
+        this.kafkaProducer = null;
+        this.batchWriter = null;
+    }
+
+    @Autowired
+    public AsyncCallEventPublisher(GatewayProperties gatewayProperties,
+                                   ObjectProvider<KafkaCallLogProducer> kafkaProducerProvider,
+                                   ObjectProvider<CallLogBatchWriter> batchWriterProvider,
+                                   ObjectProvider<DynamicConfigSyncService> configSyncProvider) {
+        this.gatewayProperties = gatewayProperties;
+        this.kafkaProducer = kafkaProducerProvider.getIfAvailable();
+        this.batchWriter = batchWriterProvider.getIfAvailable();
+        DynamicConfigSyncService syncService = configSyncProvider.getIfAvailable();
+        if (this.batchWriter != null && syncService != null) {
+            this.batchWriter.setChannelIdResolver(syncService::resolveChannelId);
+        }
+    }
+
     public void publish(LlmCallEvent event) {
         if (event == null) {
             return;
@@ -47,12 +77,24 @@ public class AsyncCallEventPublisher {
             try {
                 metricsStore.record(event);
                 liveSink.tryEmitNext(event);
+                forwardForPersistence(event);
                 log.debug("[traceId={}] Recorded async LlmCallEvent | model={} | stage={} | cacheHit={} | ttft={}ms | cost={}",
                         event.traceId(), event.logicalModel(), event.stage(), event.cacheHit(), event.ttftMs(), event.costAmount());
             } catch (Exception ex) {
                 log.warn("Failed to record observability event: {}", ex.getMessage());
             }
         });
+    }
+
+    private void forwardForPersistence(LlmCallEvent event) {
+        if (gatewayProperties == null) {
+            return;
+        }
+        if (gatewayProperties.getObservability().isKafkaEnabled() && kafkaProducer != null) {
+            kafkaProducer.send(event);
+        } else if (gatewayProperties.getPersistence().isEnabled() && batchWriter != null) {
+            batchWriter.enqueue(event);
+        }
     }
 
     /** 实时调用事件流（热流，订阅后仅接收之后发生的事件）。 */

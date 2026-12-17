@@ -39,6 +39,16 @@ public class GatewayProperties {
     private GuardrailConfig guardrail = new GuardrailConfig();
 
     /**
+     * MySQL R2DBC 持久化配置。
+     */
+    private PersistenceConfig persistence = new PersistenceConfig();
+
+    /**
+     * 可观测与 Kafka 异步解耦配置。
+     */
+    private ObservabilityConfig observability = new ObservabilityConfig();
+
+    /**
      * 租户与平台凭证配置。
      */
     private List<TenantConfig> tenants = new ArrayList<>();
@@ -77,6 +87,18 @@ public class GatewayProperties {
         private boolean redactOutputPii = true;
         private int streamWindowSize = 24;
         private int streamMaxHoldSize = 128;
+    }
+
+    @Data
+    public static class PersistenceConfig {
+        private boolean enabled = true;
+        private int hydrateLimit = 2000;
+    }
+
+    @Data
+    public static class ObservabilityConfig {
+        private boolean kafkaEnabled = false;
+        private String kafkaTopic = "aegis.llm.call.events";
     }
 
     @Data

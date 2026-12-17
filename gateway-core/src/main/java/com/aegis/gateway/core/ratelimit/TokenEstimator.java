@@ -2,14 +2,17 @@ package com.aegis.gateway.core.ratelimit;
 
 import com.aegis.gateway.common.dto.ChatCompletionRequest;
 import com.aegis.gateway.common.dto.ChatMessage;
+import com.aegis.gateway.common.dto.EmbeddingRequest;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
 import com.knuddels.jtokkit.api.EncodingRegistry;
 import com.knuddels.jtokkit.api.EncodingType;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+
 /**
- * 基于 jtokkit (cl100k_base) 的本地快速 Token 估算器，用于请求前预扣 TPM。
+ * 基于 jtokkit (cl100k_base) 的本地快速 Token 估算器，用于请求前预扣 TPM（支持 Chat、Tool Calling 及 Embeddings）。
  */
 @Component
 public class TokenEstimator {
@@ -34,6 +37,12 @@ public class TokenEstimator {
             if (msg.getContent() != null) {
                 total += encoding.countTokensOrdinary(msg.getContent());
             }
+            if (msg.getToolCalls() != null && !msg.getToolCalls().isEmpty()) {
+                total += encoding.countTokensOrdinary(msg.getToolCalls().toString());
+            }
+        }
+        if (request.hasTools()) {
+            total += encoding.countTokensOrdinary(request.getTools().toString());
         }
         return total;
     }
@@ -51,5 +60,25 @@ public class TokenEstimator {
                 ? Math.min(request.getMaxTokens(), 4096)
                 : defaultCompletionEstimate;
         return promptTokens + completionEstimate;
+    }
+
+    public int estimateEmbeddingTokens(EmbeddingRequest request) {
+        if (request == null || request.getInput() == null) {
+            return 1;
+        }
+        Object input = request.getInput();
+        int total = 0;
+        if (input instanceof String s) {
+            total = estimateTextTokens(s);
+        } else if (input instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item != null) {
+                    total += estimateTextTokens(item.toString());
+                }
+            }
+        } else {
+            total = estimateTextTokens(input.toString());
+        }
+        return Math.max(1, total);
     }
 }

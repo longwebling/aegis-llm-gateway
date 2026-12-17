@@ -146,6 +146,21 @@ public class ObservabilityMetricsStore {
         return list;
     }
 
+    /**
+     * 获取指定上游通道的实时平均耗时（ms），无历史样本时返回 -1（供 LATENCY 动态路由使用）。
+     */
+    public long getChannelAvgLatencyMs(String channelName) {
+        if (channelName == null) {
+            return -1L;
+        }
+        ChannelStats stats = channelStats.get(channelName);
+        if (stats == null) {
+            return -1L;
+        }
+        long req = stats.requests.sum();
+        return req == 0 ? -1L : stats.latencySum.sum() / req;
+    }
+
     public List<LlmCallEvent> getRecentEvents(int limit) {
         int safeLimit = Math.max(1, Math.min(limit, MAX_RECENT_EVENTS));
         synchronized (recentEvents) {

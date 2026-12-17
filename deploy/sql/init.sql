@@ -88,9 +88,12 @@ CREATE TABLE IF NOT EXISTS llm_call_log (
     KEY idx_model_created (logical_model, created_at)
 ) ENGINE = InnoDB COMMENT ='大模型调用明细与计费日志表';
 
--- 初始联调用种子数据（默认租户 + Mock 通道）
+-- 初始联调用种子数据（默认租户 + 开发 API Key + Mock 通道）
 INSERT IGNORE INTO tenant (id, name, rpm_limit, tpm_limit, monthly_budget)
 VALUES (1, 'default-dev-tenant', 600, 1000000, 1000.0000);
+
+INSERT IGNORE INTO api_key (id, tenant_id, key_hash, key_prefix, allowed_models, status)
+VALUES (1, 1, SHA2('sk-aegis-dev-123456', 256), 'sk-aegis-dev-123', JSON_ARRAY('*'), 1);
 
 INSERT IGNORE INTO model_channel (id, channel_name, provider_type, base_url, encrypted_api_key, actual_model, weight)
 VALUES (1, 'local-mock-primary', 'mock', 'http://localhost:8089/v1', 'mock-key', 'mock-gpt-4o-mini', 100);

@@ -4,6 +4,18 @@ server:
 spring:
   application:
     name: aegis-llm-gateway
+  r2dbc:
+    url: r2dbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DB:aegis_gateway}?useSSL=false&allowPublicKeyRetrieval=true&serverZoneId=Asia/Shanghai
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:aegis_root_password}
+    pool:
+      initial-size: 4
+      max-size: 16
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: aegis-observability-group
+      auto-offset-reset: latest
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -30,6 +42,12 @@ resilience4j:
 aegis:
   gateway:
     auth-enabled: true
+    persistence:
+      enabled: ${AEGIS_DB_ENABLED:true}
+      hydrate-limit: 2000
+    observability:
+      kafka-enabled: ${KAFKA_ENABLED:false}
+      kafka-topic: aegis.llm.call.events
     rate-limit:
       enabled: true
       mode: redis # redis | memory（Docker Redis 未启动时会自动降级为 memory）
@@ -121,6 +139,13 @@ aegis:
         primary-channels: ["deepseek-primary"]
         fallback-channels: ["qwen-turbo-primary"]
         timeout-ms: 30000
+
+      embedding-default:
+        strategy: LATENCY
+        primary-channels: ["local-mock-primary", "local-mock-fallback"]
+        fallback-channels: []
+        enable-cache: false
+        timeout-ms: 15000
 
 logging:
   level:

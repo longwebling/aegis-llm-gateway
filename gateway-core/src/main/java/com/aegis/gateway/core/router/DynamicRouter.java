@@ -2,8 +2,9 @@ package com.aegis.gateway.core.router;
 
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.config.GatewayProperties;
+import com.aegis.gateway.core.observability.AsyncCallEventPublisher;
 import com.aegis.gateway.provider.model.ProviderChannelConfig;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -15,13 +16,24 @@ import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 动态路由器：根据逻辑模型名解析主/备通道候选列表（支持 WEIGHT 权重与 COST 成本优先策略）。
+ * 动态路由器：根据逻辑模型名解析主/备通道候选列表，
+ * 支持 WEIGHT（加权随机）、COST（千 Token 成本最低优先）与 LATENCY（实时平均延迟最低优先）三种策略。
  */
 @Component
-@RequiredArgsConstructor
 public class DynamicRouter {
 
     private final GatewayProperties gatewayProperties;
+    private final AsyncCallEventPublisher eventPublisher;
+
+    public DynamicRouter(GatewayProperties gatewayProperties) {
+        this(gatewayProperties, null);
+    }
+
+    @Autowired
+    public DynamicRouter(GatewayProperties gatewayProperties, AsyncCallEventPublisher eventPublisher) {
+        this.gatewayProperties = gatewayProperties;
+        this.eventPublisher = eventPublisher;
+    }
 
     public List<ProviderChannelConfig> resolveCandidateChannels(String logicalModel) {
         GatewayProperties.RouteRuleConfig rule = gatewayProperties.getRoutes().get(logicalModel);
@@ -35,6 +47,8 @@ public class DynamicRouter {
 
         if ("COST".equalsIgnoreCase(rule.getStrategy())) {
             primaries.sort(Comparator.comparing(this::totalUnitPrice));
+        } else if ("LATENCY".equalsIgnoreCase(rule.getStrategy())) {
+            primaries.sort(Comparator.comparingLong(this::observedLatencyOrExplore));
         } else {
             primaries = orderByWeight(primaries);
         }
@@ -70,6 +84,18 @@ public class DynamicRouter {
         BigDecimal in = Objects.requireNonNullElse(cfg.getInputPricePer1k(), BigDecimal.ZERO);
         BigDecimal out = Objects.requireNonNullElse(cfg.getOutputPricePer1k(), BigDecimal.ZERO);
         return in.add(out);
+    }
+
+    /**
+     * 尚无历史延迟样本的冷启动通道返回 0ms，优先获得探针流量建立延迟基线；
+     * 有样本后按实时平均延迟升序选路。
+     */
+    private long observedLatencyOrExplore(ProviderChannelConfig cfg) {
+        if (eventPublisher == null) {
+            return 0L;
+        }
+        long avg = eventPublisher.getMetricsStore().getChannelAvgLatencyMs(cfg.getChannelName());
+        return avg < 0 ? 0L : avg;
     }
 
     /**

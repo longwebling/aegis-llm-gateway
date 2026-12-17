@@ -53,6 +53,10 @@ public class SemanticCacheService {
         if (request.getTemperature() != null && request.getTemperature() > 0.3) {
             return false;
         }
+        // 规则 3：携带 Tool Calling / Function Calling 定义的请求必须跳过语义缓存
+        if (request.hasTools()) {
+            return false;
+        }
         return extractUserPrompt(request) != null;
     }
 

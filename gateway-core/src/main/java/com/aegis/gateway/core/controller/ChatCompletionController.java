@@ -2,6 +2,8 @@ package com.aegis.gateway.core.controller;
 
 import com.aegis.gateway.common.constant.GatewayConstants;
 import com.aegis.gateway.common.dto.ChatCompletionRequest;
+import com.aegis.gateway.common.dto.EmbeddingRequest;
+import com.aegis.gateway.common.dto.EmbeddingResponse;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.cache.SemanticCacheService;
 import com.aegis.gateway.core.config.GatewayProperties;
@@ -166,6 +168,36 @@ public class ChatCompletionController {
                                 }
                                 return resp;
                             })
+                            .doFinally(signal -> {
+                                int reported = actualTokens.get();
+                                if (reported > 0) {
+                                    dualRateLimiter.reconcileTpm(tenant, estimatedTokens, reported).subscribe();
+                                }
+                            });
+                });
+    }
+
+    @PostMapping(value = "/embeddings", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<EmbeddingResponse> embeddings(@Valid @RequestBody EmbeddingRequest request, ServerWebExchange exchange) {
+        String traceId = String.valueOf(exchange.getAttributes().get(GatewayConstants.TRACE_ID_ATTR));
+        GatewayProperties.TenantConfig tenant = (GatewayProperties.TenantConfig)
+                exchange.getAttributes().get(GatewayConstants.TENANT_ATTR);
+        Long tenantId = tenant != null ? tenant.getTenantId() : 0L;
+        exchange.getAttributes().put(GatewayConstants.MODEL_ATTR, request.getModel());
+        exchange.getAttributes().put(GatewayConstants.STREAM_ATTR, false);
+
+        validateModelAccess(tenant, request.getModel());
+
+        int estimatedTokens = tokenEstimator.estimateEmbeddingTokens(request);
+        AtomicInteger actualTokens = new AtomicInteger(0);
+
+        return dualRateLimiter.tryAcquire(tenant, estimatedTokens)
+                .flatMap(decision -> {
+                    if (!decision.allowed()) {
+                        return Mono.error(new GatewayException(429, decision.reason(),
+                                "Rate limit exceeded: " + decision.reason()));
+                    }
+                    return orchestrator.executeEmbeddings(traceId, tenantId, request, actualTokens::set)
                             .doFinally(signal -> {
                                 int reported = actualTokens.get();
                                 if (reported > 0) {
