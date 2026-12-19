@@ -2,7 +2,10 @@ package com.aegis.gateway.observability.store;
 
 import com.aegis.gateway.observability.event.LlmCallEvent;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +42,9 @@ public class TimeSeriesBuckets {
 
     public synchronized void record(LlmCallEvent event, long epochSecond) {
         Bucket b = bucketFor(epochSecond / stepSeconds);
+        if (b == null) {
+            return;
+        }
         b.requests++;
         if (event.isSuccess()) {
             b.success++;
@@ -51,6 +57,8 @@ public class TimeSeriesBuckets {
         if (event.stage() != null && event.stage().isBlocking()) {
             b.blocked[event.stage().ordinal()]++;
         }
+        long latency = Math.max(0L, event.totalLatencyMs());
+        b.totalLatencySum += latency;
         if (event.isSuccess() && event.totalLatencyMs() >= 0) {
             b.latencyHist[histIndex(event.totalLatencyMs())]++;
         }
@@ -58,7 +66,17 @@ public class TimeSeriesBuckets {
             b.ttftSum += event.ttftMs();
             b.ttftCount++;
         }
-        b.tokens += Math.max(0, event.promptTokens()) + Math.max(0, event.completionTokens());
+        long prompt = Math.max(0, event.promptTokens());
+        long completion = Math.max(0, event.completionTokens());
+        b.promptTokens += prompt;
+        b.completionTokens += completion;
+        b.tokens += prompt + completion;
+        if (event.costAmount() != null && event.costAmount().signum() > 0) {
+            b.costAmount = b.costAmount.add(event.costAmount());
+        }
+        if (event.logicalModel() != null) {
+            b.modelCounts.merge(event.logicalModel(), 1L, Long::sum);
+        }
     }
 
     /**
@@ -136,6 +154,88 @@ public class TimeSeriesBuckets {
         return out;
     }
 
+    /** 最近 windowSeconds 内的全维度聚合摘要（供总览 15m / 1h 窗口切换精确展示）。 */
+    public synchronized Map<String, Object> summaryOver(int windowSeconds, long nowEpochSecond) {
+        long currentIdx = nowEpochSecond / stepSeconds;
+        int n = Math.max(1, Math.min(capacity, windowSeconds / stepSeconds));
+
+        long total = 0;
+        long success = 0;
+        long hits = 0;
+        long ttftSum = 0;
+        long ttftCnt = 0;
+        long latencySum = 0;
+        long promptTokens = 0;
+        long completionTokens = 0;
+        BigDecimal cost = BigDecimal.ZERO;
+        long[] blockedArr = new long[LlmCallEvent.Stage.values().length];
+        long[] hist = new long[LATENCY_BOUNDS.length + 1];
+        Map<String, Long> perModel = new LinkedHashMap<>();
+
+        for (long idx = currentIdx - n + 1; idx <= currentIdx; idx++) {
+            Bucket b = peek(idx);
+            if (b == null) {
+                continue;
+            }
+            total += b.requests;
+            success += b.success;
+            hits += b.cacheHits;
+            ttftSum += b.ttftSum;
+            ttftCnt += b.ttftCount;
+            latencySum += b.totalLatencySum;
+            promptTokens += b.promptTokens;
+            completionTokens += b.completionTokens;
+            if (b.costAmount.signum() > 0) {
+                cost = cost.add(b.costAmount);
+            }
+            for (int i = 0; i < blockedArr.length; i++) {
+                blockedArr[i] += b.blocked[i];
+            }
+            for (int i = 0; i < hist.length; i++) {
+                hist[i] += b.latencyHist[i];
+            }
+            b.modelCounts.forEach((m, cnt) -> perModel.merge(m, cnt, Long::sum));
+        }
+
+        double successRate = total == 0 ? 0.0
+                : BigDecimal.valueOf((double) success / total).setScale(4, RoundingMode.HALF_UP).doubleValue();
+        double cacheHitRate = total == 0 ? 0.0
+                : BigDecimal.valueOf((double) hits / total).setScale(4, RoundingMode.HALF_UP).doubleValue();
+        long avgTtft = ttftCnt == 0 ? 0L : ttftSum / ttftCnt;
+        long avgLatency = total == 0 ? 0L : latencySum / total;
+
+        Map<String, Long> blockedByStage = new LinkedHashMap<>();
+        long blockedTotal = 0;
+        for (LlmCallEvent.Stage s : LlmCallEvent.Stage.values()) {
+            if (s.isBlocking()) {
+                long v = blockedArr[s.ordinal()];
+                blockedByStage.put(s.name(), v);
+                blockedTotal += v;
+            }
+        }
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("windowSeconds", n * stepSeconds);
+        summary.put("totalRequests", total);
+        summary.put("successRequests", success);
+        summary.put("successRate", successRate);
+        summary.put("cacheHitRequests", hits);
+        summary.put("cacheHitRate", cacheHitRate);
+        summary.put("avgTtftMs", avgTtft);
+        summary.put("avgTotalLatencyMs", avgLatency);
+        summary.put("p50LatencyMs", percentile(hist, 0.50));
+        summary.put("p95LatencyMs", percentile(hist, 0.95));
+        summary.put("requestsPerSecond", rateOver(Math.min(60, n * stepSeconds), nowEpochSecond));
+        summary.put("totalPromptTokens", promptTokens);
+        summary.put("totalCompletionTokens", completionTokens);
+        summary.put("totalTokens", promptTokens + completionTokens);
+        summary.put("totalCostAmount", cost.setScale(6, RoundingMode.HALF_UP));
+        summary.put("blockedRequests", blockedTotal);
+        summary.put("blockedByStage", blockedByStage);
+        summary.put("requestsByModel", perModel);
+        return summary;
+    }
+
     /** 最近 windowSeconds 内的成功请求延迟分位数。 */
     public synchronized long percentileOver(int windowSeconds, double q, long nowEpochSecond) {
         long[] hist = new long[LATENCY_BOUNDS.length + 1];
@@ -177,6 +277,9 @@ public class TimeSeriesBuckets {
     private Bucket bucketFor(long idx) {
         int slot = (int) Math.floorMod(idx, (long) capacity);
         Bucket b = ring[slot];
+        if (b != null && idx < b.index) {
+            return null;
+        }
         if (b == null || b.index != idx) {
             b = new Bucket(idx);
             ring[slot] = b;
@@ -230,9 +333,14 @@ public class TimeSeriesBuckets {
         long success;
         long errors;
         long cacheHits;
+        long promptTokens;
+        long completionTokens;
         long tokens;
+        long totalLatencySum;
         long ttftSum;
         long ttftCount;
+        BigDecimal costAmount = BigDecimal.ZERO;
+        final Map<String, Long> modelCounts = new HashMap<>();
         final long[] blocked = new long[LlmCallEvent.Stage.values().length];
         final long[] latencyHist = new long[LATENCY_BOUNDS.length + 1];
 

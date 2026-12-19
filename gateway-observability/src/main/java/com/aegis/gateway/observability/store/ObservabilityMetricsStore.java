@@ -135,6 +135,10 @@ public class ObservabilityMetricsStore {
         return summary;
     }
 
+    public Map<String, Object> getSummary(int windowSeconds) {
+        return timeSeries.summaryOver(windowSeconds, Instant.now().getEpochSecond());
+    }
+
     public Map<String, Object> getTimeSeries(int windowSeconds, int stepSeconds) {
         return timeSeries.snapshot(windowSeconds, stepSeconds, Instant.now().getEpochSecond());
     }

@@ -14,7 +14,16 @@ export const RangeContext = createContext<{ range: RangeKey; setRange: (r: Range
 })
 export const useRange = () => useContext(RangeContext)
 
-export const useSummary = () => useQuery({ queryKey: ['summary'], queryFn: api.summary, refetchInterval: 3000 })
+export function useSummary() {
+  const { range } = useRange()
+  const r = RANGES[range]
+  return useQuery({
+    queryKey: ['summary', range],
+    queryFn: () => api.summary(r.window),
+    refetchInterval: 3000,
+    placeholderData: (prev) => prev,
+  })
+}
 
 export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: 5000 })
 

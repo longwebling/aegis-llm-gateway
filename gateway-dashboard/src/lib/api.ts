@@ -12,7 +12,8 @@ async function post(url: string): Promise<void> {
 }
 
 export const api = {
-  summary: () => getJson<Summary>('/admin/metrics/summary'),
+  summary: (windowSec?: number) =>
+    getJson<Summary>(windowSec ? `/admin/metrics/summary?window=${windowSec}` : '/admin/metrics/summary'),
   timeseries: (windowSec: number, stepSec: number) =>
     getJson<TimeSeries>(`/admin/metrics/timeseries?window=${windowSec}&step=${stepSec}`),
   recent: (limit = 100) => getJson<LlmCallEvent[]>(`/admin/metrics/recent?limit=${limit}`),

@@ -18,8 +18,6 @@ export default function Overview() {
   const { events } = useLiveEvents()
   const { range } = useRange()
 
-  const tail = (arr?: number[], n = 30) => (arr ?? []).slice(-n)
-  const windowReq = (ts?.requests ?? []).reduce((a, b) => a + b, 0)
   const savedUsd = estimateSaved(s?.cacheHitRequests, s?.totalCostAmount, s?.totalRequests, s?.cacheHitRequests)
 
   return (
@@ -38,7 +36,7 @@ export default function Overview() {
         />
         <div className="px-4 flex items-baseline gap-2">
           <span className="text-[34px] font-semibold tracking-tight tnum leading-none">{fmtInt(s?.totalRequests)}</span>
-          <span className="text-[12px] text-muted">累计请求 · 窗口内 {fmtInt(windowReq)}</span>
+          <span className="text-[12px] text-muted">最近 {RANGES[range].label} 请求</span>
         </div>
         <div className="mt-auto px-2 pb-2 pt-3">
           <ThroughputChart data={ts} height={210} />
@@ -63,7 +61,7 @@ export default function Overview() {
         label="TTFT 平均 / 延迟 P95"
         value={fmtMs(s?.avgTtftMs)}
         sub={`P50 ${fmtMs(s?.p50LatencyMs)} · P95 ${fmtMs(s?.p95LatencyMs)}`}
-        spark={tail(ts?.avgTtftMs)}
+        spark={ts?.avgTtftMs ?? []}
         sparkColor={CHART_COLORS.ok}
       />
 
@@ -75,7 +73,7 @@ export default function Overview() {
             {fmtInt(s?.cacheHitRequests)} 次回放 · 估算节省 <span className="text-fg">{fmtUsd(savedUsd, 4)}</span>
           </>
         }
-        spark={tail(ts?.cacheHits)}
+        spark={ts?.cacheHits ?? []}
         sparkColor={CHART_COLORS.ok}
       />
 
@@ -83,7 +81,7 @@ export default function Overview() {
         label="估算费用"
         value={fmtUsd(s?.totalCostAmount, 4)}
         sub={`${fmtCompact(s?.totalTokens)} tokens · in ${fmtCompact(s?.totalPromptTokens)} / out ${fmtCompact(s?.totalCompletionTokens)}`}
-        spark={tail(ts?.tokens)}
+        spark={ts?.tokens ?? []}
         sparkColor={CHART_COLORS.accent}
       />
 

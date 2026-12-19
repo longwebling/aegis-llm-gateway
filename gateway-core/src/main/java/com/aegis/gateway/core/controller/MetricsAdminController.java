@@ -37,8 +37,14 @@ public class MetricsAdminController {
     private final SemanticCacheService semanticCacheService;
 
     @GetMapping("/metrics/summary")
-    public Mono<Map<String, Object>> summary() {
-        return Mono.fromSupplier(() -> eventPublisher.getMetricsStore().getSummary());
+    public Mono<Map<String, Object>> summary(@RequestParam(required = false) Integer window) {
+        return Mono.fromSupplier(() -> {
+            if (window == null) {
+                return eventPublisher.getMetricsStore().getSummary();
+            }
+            int safeWindow = Math.max(60, Math.min(window, 3600));
+            return eventPublisher.getMetricsStore().getSummary(safeWindow);
+        });
     }
 
     @GetMapping("/metrics/recent")

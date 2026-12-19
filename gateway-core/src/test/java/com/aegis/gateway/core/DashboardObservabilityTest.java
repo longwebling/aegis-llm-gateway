@@ -70,6 +70,55 @@ class DashboardObservabilityTest {
     }
 
     @Test
+    void windowedSummaryAggregatesOnlySelectedTimeRange() {
+        ObservabilityMetricsStore store = new ObservabilityMetricsStore();
+        Instant now = Instant.now();
+
+        // 1) 2 小时前的历史记录：仅计入全量累计，不应出现在 15m 或 1h 窗口内
+        store.record(new LlmCallEvent("old", 1L, "fast-chat", "deepseek-flash-primary", 200, true,
+                500, 1000, 100, 200, new BigDecimal("0.010000"), false, null, now.minusSeconds(7200)));
+
+        // 2) 30 分钟前的记录：应仅出现在 1h 窗口，不出现在 15m 窗口
+        store.record(new LlmCallEvent("mid", 1L, "reasoning-pro", "deepseek-pro-primary", 200, true,
+                300, 600, 50, 150, new BigDecimal("0.002000"), false, null, now.minusSeconds(1800)));
+
+        // 3) 2 分钟前的记录（1 次缓存命中 + 1 次护栏拦截）：应同时出现在 15m 和 1h 窗口
+        store.record(new LlmCallEvent("recent-hit", 1L, "fast-chat", "semantic-cache", 200, true,
+                10, 20, 0, 0, BigDecimal.ZERO, true, null, now.minusSeconds(120)));
+        store.record(new LlmCallEvent("recent-blk", 1L, "fast-chat", "-", 400, false,
+                -1, 5, 0, 0, BigDecimal.ZERO, false, "blocked", now.minusSeconds(120),
+                Stage.GUARDRAIL, "PROMPT_INJECTION_DETECTED"));
+
+        // 全量汇总包含全部 4 条
+        assertEquals(4L, store.getSummary().get("totalRequests"));
+
+        // 15 分钟窗口（900s）仅包含最近 2 条
+        Map<String, Object> s15m = store.getSummary(900);
+        assertEquals(2L, s15m.get("totalRequests"));
+        assertEquals(1L, s15m.get("successRequests"));
+        assertEquals(1L, s15m.get("cacheHitRequests"));
+        assertEquals(0.5, s15m.get("cacheHitRate"));
+        assertEquals(10L, s15m.get("avgTtftMs"));
+        assertEquals(0L, s15m.get("totalTokens"));
+        assertEquals(new BigDecimal("0.000000"), s15m.get("totalCostAmount"));
+        assertEquals(1L, s15m.get("blockedRequests"));
+        @SuppressWarnings("unchecked") Map<String, Long> models15m = (Map<String, Long>) s15m.get("requestsByModel");
+        assertEquals(Map.of("fast-chat", 2L), models15m);
+
+        // 1 小时窗口（3600s）包含 30 分钟前 + 2 分钟前共 3 条，不含 2 小时前的记录
+        Map<String, Object> s1h = store.getSummary(3600);
+        assertEquals(3L, s1h.get("totalRequests"));
+        assertEquals(2L, s1h.get("successRequests"));
+        assertEquals(1L, s1h.get("cacheHitRequests"));
+        assertEquals(155L, s1h.get("avgTtftMs")); // (300 + 10) / 2
+        assertEquals(200L, s1h.get("totalTokens"));
+        assertEquals(new BigDecimal("0.002000"), s1h.get("totalCostAmount"));
+        @SuppressWarnings("unchecked") Map<String, Long> models1h = (Map<String, Long>) s1h.get("requestsByModel");
+        assertEquals(1L, models1h.get("reasoning-pro"));
+        assertEquals(2L, models1h.get("fast-chat"));
+    }
+
+    @Test
     void storeTracksBlockedStagesAndUpstreamChannelsOnly() {
         ObservabilityMetricsStore store = new ObservabilityMetricsStore();
         store.record(upstream("openai", 200, 120));
