@@ -68,16 +68,16 @@ class PersistenceAndAdminTest {
                 .allowedModels("[\"*\"]").status(1).expireAt(LocalDateTime.now().minusMinutes(5)).build();
 
         ModelChannelEntity ch1 = ModelChannelEntity.builder()
-                .id(101L).channelName("db-deepseek").providerType("deepseek")
+                .id(101L).channelName("db-deepseek-pro").providerType("deepseek")
                 .baseUrl("https://api.deepseek.com/v1").encryptedApiKey("sk-real")
-                .actualModel("deepseek-chat").weight(100)
-                .inputPricePer1k(new BigDecimal("0.0010")).outputPricePer1k(new BigDecimal("0.0020"))
+                .actualModel("deepseek-v4-pro").weight(100)
+                .inputPricePer1k(new BigDecimal("0.00066")).outputPricePer1k(new BigDecimal("0.00198"))
                 .timeoutMs(30000).status(1).build();
         ModelChannelEntity ch2 = ModelChannelEntity.builder()
-                .id(102L).channelName("db-qwen").providerType("qwen")
-                .baseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1").encryptedApiKey("sk-qwen")
-                .actualModel("qwen-turbo").weight(50)
-                .inputPricePer1k(new BigDecimal("0.0003")).outputPricePer1k(new BigDecimal("0.0006"))
+                .id(102L).channelName("db-deepseek-flash").providerType("deepseek")
+                .baseUrl("https://api.deepseek.com/v1").encryptedApiKey("sk-real")
+                .actualModel("deepseek-flash").weight(50)
+                .inputPricePer1k(new BigDecimal("0.00015")).outputPricePer1k(new BigDecimal("0.00060"))
                 .timeoutMs(20000).status(1).build();
 
         RouteRuleEntity rule = RouteRuleEntity.builder()
@@ -87,12 +87,12 @@ class PersistenceAndAdminTest {
 
         syncService.applyDatabaseSnapshot(List.of(tenant), List.of(validKey, expiredKey), List.of(ch1, ch2), List.of(rule));
 
-        assertEquals(101L, syncService.resolveChannelId("db-deepseek"));
-        assertEquals(102L, syncService.resolveChannelId("db-qwen"));
-        assertTrue(props.getChannels().containsKey("db-deepseek"));
+        assertEquals(101L, syncService.resolveChannelId("db-deepseek-pro"));
+        assertEquals(102L, syncService.resolveChannelId("db-deepseek-flash"));
+        assertTrue(props.getChannels().containsKey("db-deepseek-pro"));
         assertEquals("LATENCY", props.getRoutes().get("pro-route").getStrategy());
-        assertEquals(List.of("db-deepseek"), props.getRoutes().get("pro-route").getPrimaryChannels());
-        assertEquals(List.of("db-qwen"), props.getRoutes().get("pro-route").getFallbackChannels());
+        assertEquals(List.of("db-deepseek-pro"), props.getRoutes().get("pro-route").getPrimaryChannels());
+        assertEquals(List.of("db-deepseek-flash"), props.getRoutes().get("pro-route").getFallbackChannels());
 
         // 有效 Key 同步成功，过期 Key 被过滤
         assertEquals(1, props.getTenants().size());
@@ -110,10 +110,10 @@ class PersistenceAndAdminTest {
         });
 
         CallLogBatchWriter writer = new CallLogBatchWriter(repo);
-        writer.setChannelIdResolver(name -> "db-deepseek".equals(name) ? 101L : null);
+        writer.setChannelIdResolver(name -> "db-deepseek-pro".equals(name) ? 101L : null);
 
         LlmCallEvent ev = new LlmCallEvent(
-                "trace-db-1", 10L, "pro-route", "db-deepseek",
+                "trace-db-1", 10L, "pro-route", "db-deepseek-pro",
                 200, true, 180, 1200, 100, 250,
                 new BigDecimal("0.000600"), false, null, Instant.now()
         );
@@ -233,7 +233,7 @@ class PersistenceAndAdminTest {
         when(repoProvider.getIfAvailable()).thenReturn(repo);
 
         ObservabilityHydrationService hydrationService = new ObservabilityHydrationService(props, publisher, repoProvider);
-        Integer count = hydrationService.hydrateFromDatabase(id -> id == 101L ? "db-deepseek" : null).block();
+        Integer count = hydrationService.hydrateFromDatabase(id -> id == 101L ? "db-deepseek-pro" : null).block();
 
         assertEquals(3, count);
         Map<String, Object> summary = publisher.getMetricsStore().getSummary();
@@ -243,14 +243,14 @@ class PersistenceAndAdminTest {
         assertEquals(1L, summary.get("blockedRequests"));
         assertEquals(400L, summary.get("totalTokens"));
 
-        // 最新的一条（trace-3）应位于 recentEvents 队首，且最老的 upstream 记录应还原真实通道名 db-deepseek
+        // 最新的一条（trace-3）应位于 recentEvents 队首，且最老的 upstream 记录应还原真实通道名 db-deepseek-pro
         List<LlmCallEvent> recent = publisher.getMetricsStore().getRecentEvents(10);
         assertEquals(3, recent.size());
         assertEquals("trace-3", recent.get(0).traceId());
         assertEquals(LlmCallEvent.Stage.RATE_LIMIT, recent.get(0).stage());
         assertEquals("semantic-cache", recent.get(1).actualChannel());
         assertEquals(LlmCallEvent.Stage.CACHE, recent.get(1).stage());
-        assertEquals("db-deepseek", recent.get(2).actualChannel());
+        assertEquals("db-deepseek-pro", recent.get(2).actualChannel());
         assertEquals(LlmCallEvent.Stage.UPSTREAM, recent.get(2).stage());
     }
 }

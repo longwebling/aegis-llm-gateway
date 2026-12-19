@@ -99,26 +99,26 @@ aegis:
         output-price-per-1k: 0.0004
         timeout-ms: 15000
 
-      qwen-turbo-primary:
-        channel-name: qwen-turbo-primary
-        provider-type: qwen
-        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-        api-key: ${DASHSCOPE_API_KEY:replace-me}
-        actual-model: qwen-turbo
-        weight: 100
-        input-price-per-1k: 0.0003
-        output-price-per-1k: 0.0006
-        timeout-ms: 20000
-
-      deepseek-primary:
-        channel-name: deepseek-primary
+      deepseek-flash-primary:
+        channel-name: deepseek-flash-primary
         provider-type: deepseek
         base-url: https://api.deepseek.com/v1
         api-key: ${DEEPSEEK_API_KEY:replace-me}
-        actual-model: deepseek-chat
+        actual-model: deepseek-flash
         weight: 100
-        input-price-per-1k: 0.0010
-        output-price-per-1k: 0.0020
+        input-price-per-1k: 0.00015
+        output-price-per-1k: 0.00060
+        timeout-ms: 20000
+
+      deepseek-pro-primary:
+        channel-name: deepseek-pro-primary
+        provider-type: deepseek
+        base-url: https://api.deepseek.com/v1
+        api-key: ${DEEPSEEK_API_KEY:replace-me}
+        actual-model: deepseek-v4-pro
+        weight: 100
+        input-price-per-1k: 0.00066
+        output-price-per-1k: 0.00198
         timeout-ms: 30000
 
     routes:
@@ -130,14 +130,14 @@ aegis:
 
       fast-chat:
         strategy: COST
-        primary-channels: ["qwen-turbo-primary"]
-        fallback-channels: ["deepseek-primary", "local-mock-fallback"]
+        primary-channels: ["deepseek-flash-primary"]
+        fallback-channels: ["deepseek-pro-primary", "local-mock-fallback"]
         timeout-ms: 20000
 
       reasoning-pro:
         strategy: WEIGHT
-        primary-channels: ["deepseek-primary"]
-        fallback-channels: ["qwen-turbo-primary"]
+        primary-channels: ["deepseek-pro-primary"]
+        fallback-channels: ["deepseek-flash-primary"]
         timeout-ms: 30000
 
       embedding-default:

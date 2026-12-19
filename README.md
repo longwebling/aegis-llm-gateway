@@ -79,7 +79,7 @@
     <td width="50%" valign="top">
       <img src="docs/assets/bento-channels.png" alt="多厂商通道健康度与 Resilience4j 熔断拓扑" width="100%" />
       <h4>🔀 多厂商通道池与 Resilience4j 熔断拓扑</h4>
-      <p>实时监控 DeepSeek / 通义千问 / Mock 通道的熔断器状态（<code>CLOSED</code> / <code>OPEN</code> / <code>HALF_OPEN</code>）、失败率、千 Token 单价及主备 Failover 链路。</p>
+      <p>实时监控 DeepSeek（Flash / V4-Pro）/ Mock 等多厂商通道的熔断器状态（<code>CLOSED</code> / <code>OPEN</code> / <code>HALF_OPEN</code>）、失败率、千 Token 单价及主备 Failover 链路。</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/bento-audit.png" alt="SSE 实时调用审计与原始事件抽屉" width="100%" />
@@ -104,7 +104,7 @@ client = OpenAI(
 )
 
 stream = client.chat.completions.create(
-    model="reasoning-pro",          # 逻辑模型别名：后台动态路由至 DeepSeek / Qwen 主备池
+    model="reasoning-pro",          # 逻辑模型别名：后台动态路由至 DeepSeek V4-Pro / Flash 主备池
     messages=[{"role": "user", "content": "用三句话解释为什么 AI 网关适合使用响应式架构"}],
     stream=True,
 )
@@ -229,13 +229,13 @@ flowchart LR
 - **极低治理开销**：在完整开启鉴权、ACL、输入/输出安全护栏、双维限流、动态路由与异步审计的情况下，P50 仅比直连增加约 **13 ms**；且得益于 Reactor Netty `WebClient` 连接池复用，高并发长尾延迟（P95 `204 ms` vs 直连 `514 ms`）反而更加平稳。
 - **高频问答加速**：命中语义缓存后吞吐量提升 **6.4 倍**（达 **1532.9 QPS**），P50 响应延迟降至 **21 ms**。
 
-### 2. 接入真实 DeepSeek (`deepseek-chat`) 流式实测
+### 2. 接入真实 DeepSeek (`deepseek-v4-pro`) 流式实测
 
 在生产配置下对接 `https://api.deepseek.com/v1` 进行 SSE 长文本流式生成实测：
 
 | 调用轮次 | 路由模型 → 实际通道 | 首字延迟 (TTFT) | 总耗时 | 消耗 Tokens | 上游 Token 成本 |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **首次长文本流式请求（Cache MISS）** | `reasoning-pro` → `deepseek-primary` | `294 ms` | `11,847 ms` | `1,451` | 按实计费 + TPM 校准 |
+| **首次长文本流式请求（Cache MISS）** | `reasoning-pro` → `deepseek-pro-primary` | `294 ms` | `11,847 ms` | `1,451` | 按实计费 + TPM 校准 |
 | **相似问法再次请求（Cache HIT）** | `reasoning-pro` → `semantic-cache` | **`< 10 ms`** | **`< 50 ms`（流式回放）** | **`0`** | **节省 100%** |
 
 > 一键复现压测：`java benchmark/AegisLoadTest.java`（标准 k6 脚本与动态故障注入说明见 [`benchmark/README.md`](benchmark/README.md)）。
@@ -252,7 +252,7 @@ flowchart LR
 # 终端 1：启动本地 Mock 大模型服务（端口 8089，支持模拟 TTFT、流式吐字与动态故障率）
 mvn -pl gateway-mock-llm -am spring-boot:run
 
-# 终端 2：启动 Aegis 核心网关（端口 8080；如需接入真实模型，在环境变量设置 DEEPSEEK_API_KEY / DASHSCOPE_API_KEY）
+# 终端 2：启动 Aegis 核心网关（端口 8080；如需接入真实模型，在环境变量设置 DEEPSEEK_API_KEY）
 mvn -pl gateway-core -am spring-boot:run
 
 # 终端 3：启动可观测治理控制台（端口 5173，自动反代 /v1 与 /admin 至 8080）

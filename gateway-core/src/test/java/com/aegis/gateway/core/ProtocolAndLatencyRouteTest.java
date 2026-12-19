@@ -86,8 +86,8 @@ class ProtocolAndLatencyRouteTest {
                 .toolChoice("required")
                 .build();
 
-        ChatCompletionRequest upstreamStream = adapter.buildUpstreamChatRequest(origin, "deepseek-chat", true);
-        assertEquals("deepseek-chat", upstreamStream.getModel());
+        ChatCompletionRequest upstreamStream = adapter.buildUpstreamChatRequest(origin, "deepseek-v4-pro", true);
+        assertEquals("deepseek-v4-pro", upstreamStream.getModel());
         assertTrue(upstreamStream.hasTools());
         assertEquals("required", upstreamStream.getToolChoice());
         assertNotNull(upstreamStream.getStreamOptions());
@@ -95,7 +95,7 @@ class ProtocolAndLatencyRouteTest {
 
         // 若调用方显式指定 include_usage=false，应尊重调用方配置
         origin.setStreamOptions(Map.of("include_usage", false));
-        ChatCompletionRequest explicitFalse = adapter.buildUpstreamChatRequest(origin, "deepseek-chat", true);
+        ChatCompletionRequest explicitFalse = adapter.buildUpstreamChatRequest(origin, "deepseek-v4-pro", true);
         assertEquals(Boolean.FALSE, explicitFalse.getStreamOptions().get("include_usage"));
     }
 
