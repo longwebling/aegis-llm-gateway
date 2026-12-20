@@ -51,23 +51,6 @@ export const LINEAR_THEME: PipelineTheme = {
   rx: 8,
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
-export const CYBER_THEME: PipelineTheme = {
-  line: 'rgba(0,240,255,.28)',
-  node: '#061422',
-  nodeStroke: 'rgba(0,240,255,.75)',
-  text: '#7fa8cc',
-  strong: '#cfe8ff',
-  accent: '#00f0ff',
-  cache: '#ff2bd6',
-  ok: '#39ff14',
-  bad: '#ff2b5e',
-  warn: '#ffd400',
-  glow: true,
-  rx: 2,
-  font: '"JetBrains Mono", ui-monospace, monospace',
-}
-
 interface Packet {
   id: number
   pts: [number, number][]

@@ -35,12 +35,13 @@
 
 <!-- [GITHUB_NATIVE_VIDEO_SLOT] 录制好 MP4 演示视频后，拖入 GitHub Issue 编辑框生成 https://github.com/user-attachments/assets/... 链接，独占一行粘贴在此注释下方（上下各留空行）即可在首屏渲染 GitHub 原生高清视频播放器。分镜脚本见 docs/VIDEO_RECORDING_GUIDE.md -->
 
+<!-- TODO: 替换为 /showcase 演示模式新截图后可移除 docs/assets/hero-war-room.png -->
 <p align="center">
-  <img src="docs/assets/hero-war-room.png" width="100%" alt="Aegis LLM Gateway Cyber Command Center (War Room)" />
+  <img src="docs/assets/hero-war-room.png" width="100%" alt="Aegis LLM Gateway Showcase Console" />
 </p>
 
 <p align="center">
-  <sub>▲ <b>赛博指挥中心（<code>/war-room</code>，快捷键 <code>F</code>）</b>：基于 <code>/admin/events/stream</code> SSE 热流实时驱动 7 阶治理链路数据包动画、RPS 脉冲与审计流</sub>
+  <sub>▲ <b>交互式亮点演示模式（<code>/showcase</code>，快捷键 <code>F</code>）</b>：分屏手风琴联动高亮核心 Java/Lua 源码、无边框滚轮浏览与量化压测数据对比</sub>
 </p>
 
 ---
@@ -261,7 +262,7 @@ npm install
 npm run dev
 ```
 
-打开浏览器访问 **`http://localhost:5173`**（按 **`F`** 键可一键切入全屏赛博指挥大屏 `/war-room`）。
+打开浏览器访问 **`http://localhost:5173`**（按 **`F`** 键可一键切入全屏亮点演示模式 `/showcase`）。
 
 ### 2. Docker Compose 基础设施与容器化编排
 

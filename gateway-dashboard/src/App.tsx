@@ -1,22 +1,23 @@
-import { FlaskConical, LayoutDashboard, MonitorPlay, Network, ScrollText } from 'lucide-react'
+import { FlaskConical, LayoutDashboard, Network, Presentation, ScrollText } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Topbar } from '@/components/layout/Topbar'
+import { enterFullscreen, toggleFullscreen } from '@/lib/fullscreen'
 import { RangeContext, type RangeKey } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import Audit from '@/pages/Audit'
 import Channels from '@/pages/Channels'
 import Overview from '@/pages/Overview'
 import Playground from '@/pages/Playground'
-import WarRoom from '@/pages/WarRoom'
+import Showcase from '@/pages/Showcase'
 
 const MOBILE_NAV = [
   { to: '/', label: '总览', icon: LayoutDashboard, end: true },
   { to: '/playground', label: '测试', icon: FlaskConical },
   { to: '/channels', label: '通道', icon: Network },
   { to: '/audit', label: '审计', icon: ScrollText },
-  { to: '/war-room', label: '大屏', icon: MonitorPlay },
+  { to: '/showcase', label: '演示', icon: Presentation },
 ]
 
 function HotkeyHandler() {
@@ -29,7 +30,12 @@ function HotkeyHandler() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'f' || e.key === 'F') {
         e.preventDefault()
-        navigate(pathname === '/war-room' ? '/' : '/war-room')
+        if (pathname === '/showcase') {
+          toggleFullscreen()
+        } else {
+          enterFullscreen()
+          navigate('/showcase')
+        }
       }
     }
     window.addEventListener('keydown', onKey)
@@ -51,6 +57,7 @@ function ConsoleShell() {
               key={to}
               to={to}
               end={end}
+              onClick={to === '/showcase' ? () => enterFullscreen() : undefined}
               className={({ isActive }) =>
                 cn(
                   'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] whitespace-nowrap',
@@ -79,7 +86,8 @@ export default function App() {
       <BrowserRouter>
         <HotkeyHandler />
         <Routes>
-          <Route path="/war-room" element={<WarRoom />} />
+          <Route path="/showcase" element={<Showcase />} />
+          <Route path="/war-room" element={<Navigate to="/showcase" replace />} />
           <Route element={<ConsoleShell />}>
             <Route path="/" element={<Overview />} />
             <Route path="/playground" element={<Playground />} />

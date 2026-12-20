@@ -1,6 +1,7 @@
-import { FlaskConical, LayoutDashboard, MonitorPlay, Network, ScrollText } from 'lucide-react'
+import { FlaskConical, LayoutDashboard, Network, Presentation, ScrollText } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import { useOverview } from '@/lib/queries'
+import { enterFullscreen } from '@/lib/fullscreen'
 import { cn } from '@/lib/utils'
 import { StatusDot } from '@/components/ui/primitives'
 
@@ -51,11 +52,12 @@ export function Sidebar() {
         ))}
         <div className="my-2 h-px bg-line mx-2" />
         <NavLink
-          to="/war-room"
+          to="/showcase"
+          onClick={() => enterFullscreen()}
           className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted hover:bg-elevated/60 hover:text-fg transition-colors focus-ring"
         >
-          <MonitorPlay className="size-4 opacity-80" />
-          大屏模式
+          <Presentation className="size-4 opacity-80" />
+          演示模式
           <span className="ml-auto rounded border border-line px-1 text-[10px] text-subtle font-mono">F</span>
         </NavLink>
       </nav>

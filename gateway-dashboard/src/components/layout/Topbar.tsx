@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Eraser, Maximize2, RotateCcw } from 'lucide-react'
+import { Eraser, Presentation, RotateCcw } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '@/lib/api'
+import { enterFullscreen } from '@/lib/fullscreen'
 import { useLiveEvents } from '@/lib/live-events'
 import { RANGES, useRange, type RangeKey } from '@/lib/queries'
 import { Button, Segmented, StatusDot } from '@/components/ui/primitives'
@@ -58,8 +59,16 @@ export function Topbar() {
         <Button size="sm" onClick={() => reset.mutate()} disabled={reset.isPending} title="重置统计">
           <RotateCcw /> <span className="hidden lg:inline">重置统计</span>
         </Button>
-        <Button size="sm" variant="primary" onClick={() => navigate('/war-room')} title="大屏模式 (F)">
-          <Maximize2 /> <span className="hidden lg:inline">大屏</span>
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            enterFullscreen()
+            navigate('/showcase')
+          }}
+          title="演示模式 (F)"
+        >
+          <Presentation /> <span className="hidden lg:inline">演示</span>
         </Button>
       </div>
     </header>

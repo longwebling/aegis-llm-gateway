@@ -8,9 +8,8 @@ GitHub Markdown 出于安全策略会过滤 `<video>` 与 `<iframe>` 标签，�
 
 启动三端服务（`gateway-mock-llm`、`gateway-core`、`gateway-dashboard`）后，使用 **OBS Studio** 或 Windows 自带 **`Win + G`** 录制浏览器窗口（隐藏书签栏效果更佳）：
 
-1. **`00:00 ~ 00:12` — 赛博指挥大屏（`/war-room`）视觉抓手**
-   - 点击右上角 **`DEMO TRAFFIC`**，接着点击 **`BURST 429`**；
-   - 展示彩色请求光点实时穿过 `Auth → ACL → Guard → Cache → Limit → Router → Upstream`，以及下方审计流与 RPS 脉冲跳动。
+1. **`00:00 ~ 00:12` — 交互式亮点演示模式（`/showcase`，快捷键 `F`）视觉抓手**
+   - 展示 DeepMind 编辑风暗黑分屏演示：一侧点击手风琴小标题联动高亮真实 Java/Lua 核心代码（无边框滚轮浏览），使用边缘隐藏箭头或键盘 `→` 翻至第 7 页基准压测对比数据。
 2. **`00:12 ~ 00:25` — Playground 流式安全护栏与缓存回放（`/playground`）**
    - 按 `Esc` 切回控制台，进入 **Playground**；
    - 点击预设 **「手机号 / 密钥脱敏」** 发送请求，展示流式输出自动打码为 `138****5678` 与右侧 7 阶治理绿标；
