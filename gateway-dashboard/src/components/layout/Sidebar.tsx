@@ -26,7 +26,7 @@ export function Sidebar() {
   return (
     <aside className="hidden md:flex w-[220px] shrink-0 flex-col border-r border-line bg-bg">
       <div className="flex h-14 items-center gap-2.5 px-4">
-        <img src="/aegis.svg" alt="" className="size-6" />
+        <img src={`${import.meta.env.BASE_URL}aegis.svg`} alt="" className="size-6" />
         <div className="leading-tight">
           <div className="text-[14px] font-semibold tracking-tight">Aegis</div>
           <div className="text-[11px] text-subtle">LLM Gateway Console</div>

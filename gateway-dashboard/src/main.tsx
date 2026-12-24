@@ -3,7 +3,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { LiveEventsProvider } from './lib/live-events'
+import Showcase from './pages/Showcase'
 import './styles/globals.css'
+
+const isShowcaseOnly = import.meta.env.VITE_SHOWCASE_ONLY === 'true'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -17,10 +20,14 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <LiveEventsProvider>
-        <App />
-      </LiveEventsProvider>
-    </QueryClientProvider>
+    {isShowcaseOnly ? (
+      <Showcase standalone />
+    ) : (
+      <QueryClientProvider client={queryClient}>
+        <LiveEventsProvider>
+          <App />
+        </LiveEventsProvider>
+      </QueryClientProvider>
+    )}
   </StrictMode>,
 )

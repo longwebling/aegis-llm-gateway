@@ -1,6 +1,5 @@
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2 } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize2, Minimize2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
 import { BenchmarkSlideView } from '@/components/showcase/BenchmarkSlideView'
 import { BorderlessCodePane } from '@/components/showcase/BorderlessCodePane'
 import { HighlightAccordion } from '@/components/showcase/HighlightAccordion'
@@ -19,6 +18,14 @@ interface LeavingSlide {
 
 const SLIDE_DURATION_MS = 780
 const DOTS_REVEAL_MS = 1800
+const DEFAULT_REPO_URL = 'https://github.com/longwebling/aegis-llm-gateway'
+
+export interface ShowcaseProps {
+  /** 独立静态托管模式（如 GitHub Pages）：无控制台返回入口，左上角外链至 GitHub 仓库 */
+  standalone?: boolean
+  /** 控制台模式下退出演示回调 */
+  onExit?: () => void
+}
 
 function SlideCanvas({
   idx,
@@ -72,9 +79,10 @@ function SlideCanvas({
   )
 }
 
-export default function Showcase() {
-  const navigate = useNavigate()
+export default function Showcase({ standalone = false, onExit }: ShowcaseProps) {
   const total = SHOWCASE_SLIDES.length
+  const logoSrc = `${import.meta.env.BASE_URL}aegis.svg`
+  const repoUrl = import.meta.env.VITE_REPO_URL || DEFAULT_REPO_URL
 
   const [slideIdx, setSlideIdx] = useState(0)
   const [openIndex, setOpenIndex] = useState<number | null>(0)
@@ -174,16 +182,20 @@ export default function Showcase() {
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
         goNext()
+      } else if (standalone && (e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        toggleFullscreen()
       } else if (e.key === 'Escape') {
         // 两段式退出：处于系统全屏或刚退出系统全屏的 300ms 内停留在演示页；窗口状态下再按 Esc 返回控制台
+        if (standalone || !onExit) return
         if (isFullscreen() || Date.now() - lastFsExitAtRef.current < 300) return
         e.preventDefault()
-        navigate('/')
+        onExit()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [goNext, goPrev, navigate])
+  }, [goNext, goPrev, onExit, standalone])
 
   const showDots = hoverBottom || dotsVisibleBySwitch
   const enterAnim =
@@ -193,18 +205,37 @@ export default function Showcase() {
 
   return (
     <div className="showcase-root font-showcase relative flex h-screen w-screen flex-col overflow-hidden select-none">
-      {/* 极简顶栏（已去除右上角提示与页码，仅保留左上角返回入口） */}
+      {/* 极简顶栏（已去除右上角提示与页码，仅保留左上角返回/仓库入口） */}
       <header className="relative z-20 flex h-16 shrink-0 items-center px-6 md:px-12 lg:px-16">
-        <Link
-          to="/"
-          onClick={() => exitFullscreen()}
-          className="inline-flex items-center gap-2.5 text-[14px] text-[var(--dm-muted)] transition-colors hover:text-[var(--dm-fg)] outline-none focus-visible:text-[var(--dm-fg)]"
-        >
-          <img src="/aegis.svg" alt="" className="size-5 opacity-90" />
-          <span className="font-medium text-[var(--dm-fg)]">Aegis</span>
-          <span className="text-[var(--dm-subtle)]">/</span>
-          <span>返回控制台</span>
-        </Link>
+        {standalone ? (
+          <a
+            href={repoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2.5 text-[14px] text-[var(--dm-muted)] transition-colors hover:text-[var(--dm-fg)] outline-none focus-visible:text-[var(--dm-fg)]"
+          >
+            <img src={logoSrc} alt="" className="size-5 opacity-90" />
+            <span className="font-medium text-[var(--dm-fg)]">Aegis</span>
+            <span className="text-[var(--dm-subtle)]">/</span>
+            <span className="inline-flex items-center gap-1">
+              GitHub <ArrowUpRight className="size-3.5 opacity-75" />
+            </span>
+          </a>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              exitFullscreen()
+              onExit?.()
+            }}
+            className="inline-flex items-center gap-2.5 text-[14px] text-[var(--dm-muted)] transition-colors hover:text-[var(--dm-fg)] outline-none focus-visible:text-[var(--dm-fg)]"
+          >
+            <img src={logoSrc} alt="" className="size-5 opacity-90" />
+            <span className="font-medium text-[var(--dm-fg)]">Aegis</span>
+            <span className="text-[var(--dm-subtle)]">/</span>
+            <span>返回控制台</span>
+          </button>
+        )}
       </header>
 
       {/* 右上角隐形悬停热区：平时完全不可见，鼠标移入时浮现系统全屏切换按钮 */}

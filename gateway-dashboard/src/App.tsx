@@ -78,15 +78,20 @@ function ConsoleShell() {
   )
 }
 
+function ConsoleShowcase() {
+  const navigate = useNavigate()
+  return <Showcase onExit={() => navigate('/')} />
+}
+
 export default function App() {
   const [range, setRange] = useState<RangeKey>('15m')
 
   return (
     <RangeContext.Provider value={{ range, setRange }}>
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
         <HotkeyHandler />
         <Routes>
-          <Route path="/showcase" element={<Showcase />} />
+          <Route path="/showcase" element={<ConsoleShowcase />} />
           <Route path="/war-room" element={<Navigate to="/showcase" replace />} />
           <Route element={<ConsoleShell />}>
             <Route path="/" element={<Overview />} />

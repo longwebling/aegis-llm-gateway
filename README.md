@@ -20,9 +20,11 @@
   <img src="https://img.shields.io/badge/Redis-Lua_Token_Bucket-DC382D?style=flat-square&logo=redis&logoColor=white" alt="Redis Lua" />
   <img src="https://img.shields.io/badge/Resilience4j-CircuitBreaker-2563EB?style=flat-square" alt="Resilience4j" />
   <img src="https://img.shields.io/badge/Console-React_18_%2B_Tailwind-38BDF8?style=flat-square&logo=react&logoColor=white" alt="React Console" />
+  <a href="https://longwebling.github.io/aegis-llm-gateway/"><img src="https://img.shields.io/badge/Live_Showcase-Interactive_Demo-121317?style=flat-square&logo=githubpages&logoColor=white" alt="Live Showcase" /></a>
 </p>
 
 <p>
+  <a href="https://longwebling.github.io/aegis-llm-gateway/"><b>▶ 在线交互式演示 (GitHub Pages)</b></a> •
   <a href="#-视觉预览">视觉预览</a> •
   <a href="#-3-行代码无缝接入">无缝接入</a> •
   <a href="#-系统架构与治理链路">核心架构</a> •
@@ -37,11 +39,13 @@
 
 <!-- TODO: 替换为 /showcase 演示模式新截图后可移除 docs/assets/hero-war-room.png -->
 <p align="center">
-  <img src="docs/assets/hero-war-room.png" width="100%" alt="Aegis LLM Gateway Showcase Console" />
+  <a href="https://longwebling.github.io/aegis-llm-gateway/">
+    <img src="docs/assets/hero-war-room.png" width="100%" alt="Aegis LLM Gateway Showcase Console" />
+  </a>
 </p>
 
 <p align="center">
-  <sub>▲ <b>交互式亮点演示模式（<code>/showcase</code>，快捷键 <code>F</code>）</b>：分屏手风琴联动高亮核心 Java/Lua 源码、无边框滚轮浏览与量化压测数据对比</sub>
+  <sub>▲ <b>交互式亮点演示模式（<a href="https://longwebling.github.io/aegis-llm-gateway/">点击直接在线体验 ↗</a> · 本地 <code>/showcase</code>，快捷键 <code>F</code> 真全屏）</b>：分屏手风琴联动高亮核心 Java/Lua 源码、无边框滚轮浏览与量化压测数据对比</sub>
 </p>
 
 ---
