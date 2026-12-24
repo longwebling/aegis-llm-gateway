@@ -20,11 +20,15 @@
   <img src="https://img.shields.io/badge/Redis-Lua_Token_Bucket-DC382D?style=flat-square&logo=redis&logoColor=white" alt="Redis Lua" />
   <img src="https://img.shields.io/badge/Resilience4j-CircuitBreaker-2563EB?style=flat-square" alt="Resilience4j" />
   <img src="https://img.shields.io/badge/Console-React_18_%2B_Tailwind-38BDF8?style=flat-square&logo=react&logoColor=white" alt="React Console" />
-  <a href="https://longwebling.github.io/aegis-llm-gateway/"><img src="https://img.shields.io/badge/Live_Showcase-Interactive_Demo-121317?style=flat-square&logo=githubpages&logoColor=white" alt="Live Showcase" /></a>
 </p>
 
 <p>
-  <a href="https://longwebling.github.io/aegis-llm-gateway/"><b>▶ 在线交互式演示 (GitHub Pages)</b></a> •
+  <a href="https://longwebling.github.io/aegis-llm-gateway/">
+    <img src="https://img.shields.io/badge/Live_Showcase-%E2%96%B6_%E5%9C%A8%E7%BA%BF%E4%BA%A4%E4%BA%92%E5%BC%8F%E4%BD%93%E9%AA%8C_%E2%86%97-2563EB?style=for-the-badge&logo=githubpages&logoColor=white&labelColor=1E293B" alt="▶ 在线交互式体验 · Live Showcase" />
+  </a>
+</p>
+
+<p>
   <a href="#-视觉预览">视觉预览</a> •
   <a href="#-3-行代码无缝接入">无缝接入</a> •
   <a href="#-系统架构与治理链路">核心架构</a> •
@@ -37,15 +41,14 @@
 
 <!-- [GITHUB_NATIVE_VIDEO_SLOT] 录制好 MP4 演示视频后，拖入 GitHub Issue 编辑框生成 https://github.com/user-attachments/assets/... 链接，独占一行粘贴在此注释下方（上下各留空行）即可在首屏渲染 GitHub 原生高清视频播放器。分镜脚本见 docs/VIDEO_RECORDING_GUIDE.md -->
 
-<!-- TODO: 替换为 /showcase 演示模式新截图后可移除 docs/assets/hero-war-room.png -->
 <p align="center">
   <a href="https://longwebling.github.io/aegis-llm-gateway/">
-    <img src="docs/assets/hero-war-room.png" width="100%" alt="Aegis LLM Gateway Showcase Console" />
+    <img src="docs/assets/hero-showcase-benchmark.png" width="100%" alt="Aegis LLM Gateway Showcase Benchmark Impact" />
   </a>
 </p>
 
 <p align="center">
-  <sub>▲ <b>交互式亮点演示模式（<a href="https://longwebling.github.io/aegis-llm-gateway/">点击直接在线体验 ↗</a> · 本地 <code>/showcase</code>，快捷键 <code>F</code> 真全屏）</b>：分屏手风琴联动高亮核心 Java/Lua 源码、无边框滚轮浏览与量化压测数据对比</sub>
+  <sub>▲ <b>交互式亮点演示模式（<a href="https://longwebling.github.io/aegis-llm-gateway/">点击上方按钮或图片立即免部署体验 ↗</a> · 本地 <code>/showcase</code>，按 <code>F</code> 进系统真全屏）</b>：7 页核心架构代码联动高亮 + 压测量化收益对比</sub>
 </p>
 
 ---
@@ -65,7 +68,17 @@
 
 ## 🖥️ 视觉预览
 
-控制台采用 **Linear Bento 极简暗黑设计**，支持实时请求拓扑追踪、分位数延迟监控、在线流式攻防测试与细粒度调用审计：
+控制台采用 **DeepMind 编辑风交互式演示 + Linear Bento 极简暗黑运维控制台**双模式设计，支持免部署在线浏览核心源码亮点，以及本地实时链路拓扑追踪、延迟监控、流式攻防测试与调用审计：
+
+<p align="center">
+  <a href="https://longwebling.github.io/aegis-llm-gateway/">
+    <img src="docs/assets/showcase-code-split.png" alt="交互式亮点演示模式：单开手风琴联动无边框源码高亮" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <sub>✨ <b>交互式亮点演示模式（<code>/showcase</code> · 支持 GitHub Pages 免部署在线访问）</b>：奇偶交替双栏布局、单开手风琴自动定位并高亮对应 Java / Lua 源码行、780ms 电影级推拉横滑与原生系统真全屏</sub>
+</p>
 
 <table>
   <tr>
