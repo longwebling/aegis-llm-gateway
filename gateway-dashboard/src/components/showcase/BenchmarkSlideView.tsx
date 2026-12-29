@@ -1,23 +1,27 @@
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { DEEPSEEK_COMPARISON, LATENCY_BENCHMARK, THROUGHPUT_BENCHMARK } from '@/data/showcase-slides'
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { LATENCY_BENCHMARK, SEMANTIC_CACHE_EVAL, THROUGHPUT_BENCHMARK } from '@/data/showcase-slides'
 
 const KPI_HIGHLIGHTS = [
   {
-    value: '6.4×',
-    label: '语义缓存吞吐跃升',
-    detail: '239.7 → 1,532.9 QPS · 命中率 100%',
+    value: '17.5×',
+    label: '预热语义缓存吞吐跃升',
+    detail: '255.3 → 4,476.1 QPS · P50 降至 6 ms（-95.9%）',
   },
   {
-    value: '-60.3%',
-    label: '高并发长尾延迟降幅',
-    detail: '全治理无缓存 P95 204ms vs 直连基线 514ms',
+    value: '+12 ms',
+    label: '全治理链路 P50 额外开销',
+    detail: '绕过缓存 148 vs 直连 136 ms · 三组均 100% 成功',
   },
   {
-    value: '100%',
-    label: '相似长问答成本节省',
-    detail: 'DeepSeek 流式实测 TTFT 294ms → < 10ms',
+    value: '-46.8%',
+    label: '同义改写估算费用降幅',
+    detail: '命中 3/6 且 6/6 答对 · 反例绕过缓存 0/6 → 6/6',
   },
 ]
+
+function formatMetricValue(v: number) {
+  return v.toLocaleString('en-US', { maximumFractionDigits: 1 })
+}
 
 function BenchmarkTooltip({
   active,
@@ -40,7 +44,7 @@ function BenchmarkTooltip({
             <span className="size-2 rounded-full" style={{ background: entry.color ?? entry.fill ?? '#f8f9fc' }} />
             <span className="text-[var(--dm-muted)]">{entry.name}</span>
             <span className="ml-auto pl-4 font-mono tnum font-medium text-[var(--dm-fg)]">
-              {entry.value} {unit}
+              {formatMetricValue(entry.value)} {unit}
             </span>
           </div>
         ))}
@@ -59,126 +63,156 @@ export function BenchmarkSlideView({
   summary: string
 }) {
   return (
-    <div className="w-full max-w-[1260px] max-h-[calc(100vh-140px)] overflow-y-auto px-1 py-2 space-y-6">
+    <div className="w-full max-w-[1260px] max-h-[calc(100vh-120px)] overflow-y-auto px-1 py-1 space-y-3.5">
       {/* 顶部标题 */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2.5">
         <div>
-          <div className="text-[12px] font-medium uppercase tracking-[0.14em] text-[var(--dm-muted)]">{eyebrow}</div>
-          <h1 className="mt-2 text-[clamp(1.75rem,2.8vw,2.5rem)] font-medium leading-[1.12] tracking-[-0.02em] text-[var(--dm-fg)]">
+          <div className="text-[11.5px] font-medium uppercase tracking-[0.14em] text-[var(--dm-muted)]">{eyebrow}</div>
+          <h1 className="mt-1 text-[clamp(1.6rem,2.4vw,2.2rem)] font-medium leading-[1.12] tracking-[-0.02em] text-[var(--dm-fg)]">
             {title}
           </h1>
         </div>
-        <p className="max-w-[540px] text-[14px] leading-[1.6] text-[var(--dm-muted)] lg:text-right">{summary}</p>
+        <p className="max-w-[540px] text-[13.5px] leading-[1.55] text-[var(--dm-muted)] lg:text-right">{summary}</p>
       </div>
 
       {/* 三大核心收益指标 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {KPI_HIGHLIGHTS.map((k) => (
           <div
             key={k.label}
-            className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] px-6 py-5"
+            className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] px-5 py-3.5"
           >
-            <div className="text-[clamp(2rem,3vw,2.75rem)] font-medium leading-none tracking-[-0.03em] text-[var(--dm-fg)] tnum">
+            <div className="text-[clamp(1.75rem,2.5vw,2.35rem)] font-medium leading-none tracking-[-0.03em] text-[var(--dm-fg)] tnum">
               {k.value}
             </div>
-            <div className="mt-2.5 text-[15px] font-medium text-[var(--dm-fg)]">{k.label}</div>
-            <div className="mt-1 text-[13px] text-[var(--dm-muted)] tnum">{k.detail}</div>
+            <div className="mt-2 text-[14px] font-medium text-[var(--dm-fg)]">{k.label}</div>
+            <div className="mt-0.5 text-[12.5px] text-[var(--dm-muted)] tnum">{k.detail}</div>
           </div>
         ))}
       </div>
 
       {/* 双列对比图表 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] p-5">
-          <div className="flex items-baseline justify-between gap-2 mb-3">
-            <div className="text-[15px] font-medium text-[var(--dm-fg)]">三组压测场景吞吐量对比</div>
-            <div className="text-[12px] text-[var(--dm-muted)] font-mono">QPS · 越高越好</div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <div className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] px-5 py-4">
+          <div className="flex items-baseline justify-between gap-2 mb-2">
+            <div className="text-[14px] font-medium text-[var(--dm-fg)]">三组压测场景吞吐量对比</div>
+            <div className="text-[11.5px] text-[var(--dm-muted)] font-mono">200 req/组 · QPS 越高越好</div>
           </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={THROUGHPUT_BENCHMARK} margin={{ top: 8, right: 12, left: -8, bottom: 0 }} barSize={44}>
+          <ResponsiveContainer width="100%" height={164}>
+            <BarChart data={THROUGHPUT_BENCHMARK} margin={{ top: 20, right: 12, left: -2, bottom: 0 }} barSize={46}>
               <CartesianGrid vertical={false} stroke="rgba(230,234,240,0.06)" />
               <XAxis dataKey="short" axisLine={false} tickLine={false} tick={{ fill: '#b2bbc5', fontSize: 12 }} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6e7681', fontSize: 12 }} />
+              <YAxis
+                axisLine={false}
+                tickLine={false}
+                domain={[0, 5000]}
+                tick={{ fill: '#6e7681', fontSize: 11.5 }}
+              />
               <Tooltip content={<BenchmarkTooltip unit="QPS" />} cursor={{ fill: 'rgba(230,234,240,0.04)' }} />
               <Bar dataKey="qps" name="吞吐量" radius={[8, 8, 0, 0]} isAnimationActive={false}>
                 {THROUGHPUT_BENCHMARK.map((item) => (
                   <Cell key={item.short} fill={item.fill} />
                 ))}
+                <LabelList
+                  dataKey="qps"
+                  position="top"
+                  formatter={(v: number) => formatMetricValue(v)}
+                  style={{ fill: '#e6eaf0', fontSize: 11.5, fontFamily: '"JetBrains Mono Variable", ui-monospace, monospace' }}
+                />
               </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
 
-        <div className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] p-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-            <div className="text-[15px] font-medium text-[var(--dm-fg)]">延迟分位对比（Avg / P50 / P95 / P99）</div>
-            <div className="flex items-center gap-3 text-[12px] text-[var(--dm-muted)]">
+        <div className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] px-5 py-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+            <div className="text-[14px] font-medium text-[var(--dm-fg)]">延迟分位对比（Avg / P50 / P95 / P99）</div>
+            <div className="flex items-center gap-3 text-[11.5px] text-[var(--dm-muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-[#3f4552]" />
-                直连基线
+                直连 Mock LLM
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-[#8e98ab]" />
-                网关无缓存
+                绕过缓存
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-[#f8f9fc]" />
-                开启缓存
+                命中缓存
               </span>
             </div>
           </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={LATENCY_BENCHMARK} margin={{ top: 8, right: 12, left: -8, bottom: 0 }} barGap={4}>
+          <ResponsiveContainer width="100%" height={164}>
+            <BarChart data={LATENCY_BENCHMARK} margin={{ top: 14, right: 12, left: -6, bottom: 0 }} barGap={4}>
               <CartesianGrid vertical={false} stroke="rgba(230,234,240,0.06)" />
               <XAxis dataKey="metric" axisLine={false} tickLine={false} tick={{ fill: '#b2bbc5', fontSize: 12 }} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6e7681', fontSize: 12 }} unit="ms" width={54} />
+              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6e7681', fontSize: 11.5 }} unit="ms" width={54} />
               <Tooltip content={<BenchmarkTooltip unit="ms" />} cursor={{ fill: 'rgba(230,234,240,0.04)' }} />
-              <Bar dataKey="baseline" name="直连基线" fill="#3f4552" radius={[5, 5, 0, 0]} isAnimationActive={false} />
-              <Bar dataKey="noCache" name="Aegis 无缓存" fill="#8e98ab" radius={[5, 5, 0, 0]} isAnimationActive={false} />
-              <Bar dataKey="cache" name="Aegis 语义缓存" fill="#f8f9fc" radius={[5, 5, 0, 0]} isAnimationActive={false} />
+              <Bar dataKey="baseline" name="直连 Mock LLM" fill="#3f4552" radius={[5, 5, 0, 0]} isAnimationActive={false} />
+              <Bar dataKey="noCache" name="经网关，绕过语义缓存" fill="#8e98ab" radius={[5, 5, 0, 0]} isAnimationActive={false} />
+              <Bar dataKey="cache" name="经网关，命中预热语义缓存" fill="#f8f9fc" radius={[5, 5, 0, 0]} isAnimationActive={false} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </div>
 
-      {/* 真实 DeepSeek 长文本流式对比表 */}
+      {/* 语义缓存准确率、成本与反例边界实测表 */}
       <div className="rounded-2xl bg-[var(--dm-surface)] border border-[var(--dm-divider)] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--dm-divider)]">
-          <div className="text-[14px] font-medium text-[var(--dm-fg)]">
-            真实上游 DeepSeek（<span className="font-mono">deepseek-v4-pro</span>）长文本 SSE 流式实测
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[var(--dm-divider)]">
+          <div className="text-[13.5px] font-medium text-[var(--dm-fg)]">
+            真实上游语义缓存收益与误命中边界实测（6 题 / 组）
           </div>
-          <div className="font-mono text-[12px] text-[var(--dm-subtle)]">java benchmark/AegisLoadTest.java</div>
+          <div className="font-mono text-[11.5px] text-[var(--dm-subtle)]">
+            命中收益 vs 反例绕过（X-Aegis-No-Cache）
+          </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-[13px]">
+          <table className="w-full text-[12.5px]">
             <thead>
-              <tr className="text-left text-[12px] text-[var(--dm-subtle)] whitespace-nowrap">
-                <th className="px-5 py-2.5 font-medium">调用轮次</th>
-                <th className="px-3 py-2.5 font-medium">路由模型 → 实际通道</th>
-                <th className="px-3 py-2.5 font-medium text-right">首字延迟 (TTFT)</th>
-                <th className="px-3 py-2.5 font-medium text-right">总耗时</th>
-                <th className="px-3 py-2.5 font-medium text-right">消耗 Tokens</th>
-                <th className="px-5 py-2.5 font-medium text-right">上游 Token 成本</th>
+              <tr className="text-left text-[11.5px] text-[var(--dm-subtle)] whitespace-nowrap">
+                <th className="px-5 py-2 font-medium">场景</th>
+                <th className="px-3 py-2 font-medium text-right">缓存命中</th>
+                <th className="px-3 py-2 font-medium text-right">答对</th>
+                <th className="px-3 py-2 font-medium text-right">首字 P50</th>
+                <th className="px-3 py-2 font-medium text-right">总延迟 P50</th>
+                <th className="px-3 py-2 font-medium text-right">上游 Token</th>
+                <th className="px-5 py-2 font-medium text-right">该组估算费用</th>
               </tr>
             </thead>
             <tbody>
-              {DEEPSEEK_COMPARISON.map((row) => (
-                <tr
-                  key={row.round}
-                  className={
-                    row.highlight
-                      ? 'border-t border-[var(--dm-divider)] bg-[var(--dm-surface-high)]/60 text-[var(--dm-fg)]'
-                      : 'border-t border-[var(--dm-divider)] text-[var(--dm-muted)]'
-                  }
-                >
-                  <td className="px-5 py-3 font-medium text-[var(--dm-fg)]">{row.round}</td>
-                  <td className="px-3 py-3 font-mono text-[12px]">{row.route}</td>
-                  <td className="px-3 py-3 text-right font-mono tnum font-medium">{row.ttft}</td>
-                  <td className="px-3 py-3 text-right font-mono tnum">{row.total}</td>
-                  <td className="px-3 py-3 text-right font-mono tnum">{row.tokens}</td>
-                  <td className="px-5 py-3 text-right font-medium">{row.cost}</td>
-                </tr>
-              ))}
+              {SEMANTIC_CACHE_EVAL.map((row) => {
+                const rowClass =
+                  row.tone === 'positive'
+                    ? 'border-t border-[var(--dm-divider)] bg-[var(--dm-surface-high)]/55 text-[var(--dm-fg)]'
+                    : row.tone === 'danger'
+                      ? 'border-t border-[var(--dm-divider)] bg-[#e5484d]/[0.07] text-[var(--dm-muted)]'
+                      : row.tone === 'recovery'
+                        ? 'border-t border-[var(--dm-divider)] bg-[#3ecf8e]/[0.06] text-[var(--dm-muted)]'
+                        : 'border-t border-[var(--dm-divider)] text-[var(--dm-muted)]'
+
+                const correctClass =
+                  row.tone === 'danger'
+                    ? 'font-semibold text-[#f26d72]'
+                    : row.tone === 'recovery'
+                      ? 'font-semibold text-[#3ecf8e]'
+                      : row.tone === 'positive'
+                        ? 'font-medium text-[var(--dm-fg)]'
+                        : ''
+
+                return (
+                  <tr key={row.scenario} className={rowClass}>
+                    <td className="px-5 py-[7px] font-medium text-[var(--dm-fg)] whitespace-nowrap">{row.scenario}</td>
+                    <td className="px-3 py-[7px] text-right font-mono tnum">{row.hit}</td>
+                    <td className={`px-3 py-[7px] text-right font-mono tnum ${correctClass}`}>{row.correct}</td>
+                    <td className="px-3 py-[7px] text-right font-mono tnum">{row.ttftP50}</td>
+                    <td className="px-3 py-[7px] text-right font-mono tnum">{row.totalP50}</td>
+                    <td className="px-3 py-[7px] text-right font-mono tnum">{row.tokens}</td>
+                    <td className="px-5 py-[7px] text-right font-mono tnum font-medium text-[var(--dm-fg)]">
+                      {row.cost}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

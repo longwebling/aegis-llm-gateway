@@ -593,40 +593,93 @@ public void shutdown() {
     eyebrow: '07 · BENCHMARK & IMPACT',
     title: '量化性能压测与真实收益',
     shortTitle: '基准压测数据',
-    summary: 'JDK 21 虚拟线程压测（40 并发 · 每组 200 请求 · 上游 Mock LLM 固定 TTFT 120ms）与真实 DeepSeek 流式实测对比。',
+    summary: 'Mock LLM 吞吐基准压测（每组 200 请求 · 成功率 100%）与真实上游 6 题语义缓存准确率、成本及反例边界实测。',
   },
 ]
 
 export const THROUGHPUT_BENCHMARK = [
-  { name: '直连上游基线', short: '直连基线', qps: 181.4, fill: '#3f4552' },
-  { name: 'Aegis 全治理（禁缓存）', short: '网关无缓存', qps: 239.7, fill: '#8e98ab' },
-  { name: 'Aegis 开启语义缓存', short: '网关 + 缓存', qps: 1532.9, fill: '#f8f9fc' },
+  { name: '直连 Mock LLM', short: '直连 Mock LLM', qps: 293.3, fill: '#3f4552' },
+  { name: '经网关，绕过语义缓存', short: '网关 · 绕过缓存', qps: 255.3, fill: '#8e98ab' },
+  { name: '经网关，命中预热语义缓存', short: '网关 · 命中缓存', qps: 4476.1, fill: '#f8f9fc' },
 ]
 
 export const LATENCY_BENCHMARK = [
-  { metric: 'Avg', baseline: 205.1, noCache: 155.5, cache: 24.0 },
-  { metric: 'P50', baseline: 138, noCache: 151, cache: 21 },
-  { metric: 'P95', baseline: 514, noCache: 204, cache: 54 },
-  { metric: 'P99', baseline: 517, noCache: 230, cache: 75 },
+  { metric: 'Avg', baseline: 135.3, noCache: 149.5, cache: 7.8 },
+  { metric: 'P50', baseline: 136, noCache: 148, cache: 6 },
+  { metric: 'P95', baseline: 145, noCache: 172, cache: 20 },
+  { metric: 'P99', baseline: 151, noCache: 180, cache: 28 },
 ]
 
-export const DEEPSEEK_COMPARISON = [
+export interface SemanticCacheEvalRow {
+  scenario: string
+  hit: string
+  correct: string
+  ttftP50: string
+  totalP50: string
+  tokens: string
+  cost: string
+  tone: 'neutral' | 'positive' | 'danger' | 'recovery'
+}
+
+export const SEMANTIC_CACHE_EVAL: SemanticCacheEvalRow[] = [
   {
-    round: '首次长文本流式请求（Cache MISS）',
-    route: 'reasoning-pro → deepseek-pro-primary',
-    ttft: '294 ms',
-    total: '11,847 ms',
-    tokens: '1,451',
-    cost: '按实计费 + TPM 校准',
-    highlight: false,
+    scenario: '同义改写，绕过缓存',
+    hit: '0/6',
+    correct: '6/6',
+    ttftP50: '1,341.5 ms',
+    totalP50: '1,342.5 ms',
+    tokens: '933',
+    cost: '$0.000882',
+    tone: 'neutral',
   },
   {
-    round: '相似问法再次请求（Cache HIT）',
-    route: 'reasoning-pro → semantic-cache',
-    ttft: '< 10 ms',
-    total: '< 50 ms（流式回放）',
+    scenario: '原题首次请求，预热缓存',
+    hit: '0/6',
+    correct: '6/6',
+    ttftP50: '1,409.5 ms',
+    totalP50: '1,411.5 ms',
+    tokens: '898',
+    cost: '$0.000817',
+    tone: 'neutral',
+  },
+  {
+    scenario: '原题重放',
+    hit: '6/6',
+    correct: '6/6',
+    ttftP50: '12 ms',
+    totalP50: '12 ms',
     tokens: '0',
-    cost: '节省 100%',
-    highlight: true,
+    cost: '$0',
+    tone: 'positive',
+  },
+  {
+    scenario: '同义改写，允许缓存',
+    hit: '3/6',
+    correct: '6/6',
+    ttftP50: '722.5 ms',
+    totalP50: '724 ms',
+    tokens: '477',
+    cost: '$0.000469',
+    tone: 'positive',
+  },
+  {
+    scenario: '相似问法，正确答案已变',
+    hit: '6/6',
+    correct: '0/6',
+    ttftP50: '13.5 ms',
+    totalP50: '14.5 ms',
+    tokens: '0',
+    cost: '$0',
+    tone: 'danger',
+  },
+  {
+    scenario: '同一批反例，绕过缓存',
+    hit: '0/6',
+    correct: '6/6',
+    ttftP50: '1,422.5 ms',
+    totalP50: '1,425 ms',
+    tokens: '1,046',
+    cost: '$0.001108',
+    tone: 'recovery',
   },
 ]

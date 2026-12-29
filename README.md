@@ -226,7 +226,7 @@ flowchart LR
 完整建表脚本与索引定义见 [`deploy/sql/init.sql`](deploy/sql/init.sql)，全链路采用 **Spring Data R2DBC（`r2dbc-mysql`）** 非阻塞读写，严禁阻塞 Netty EventLoop：
 - **5 张治理表全落地**：`tenant`、`api_key`（仅存 SHA-256 哈希）、`model_channel`、`route_rule`、`llm_call_log`。
 - **在线动态管理与热刷新**：[`AdminManagementController.java`](gateway-admin/src/main/java/com/aegis/gateway/admin/controller/AdminManagementController.java) 提供 `/admin/manage/{tenants,api-keys,channels,routes,logs}` 完整 CRUD，任何配置变更后自动通过 [`DynamicConfigSyncService.java`](gateway-core/src/main/java/com/aegis/gateway/core/config/DynamicConfigSyncService.java) 热更新网关内存路由与凭证快照，无需重启。
-- **Kafka 削峰与批量入库**：[`CallLogBatchWriter.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/sink/CallLogBatchWriter.java) 支持每 20 条或 2 秒定时批量 `saveAll` 写入 `llm_call_log`；开启 `KAFKA_ENABLED=true` 时自动切换经 [`KafkaCallLogProducer.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/kafka/KafkaCallLogProducer.java) 与 [`KafkaCallLogConsumer.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/kafka/KafkaCallLogConsumer.java) 异步削峰消费落盘。
+- **Kafka 削峰与批量入库**：默认通过 [`KafkaCallLogProducer.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/kafka/KafkaCallLogProducer.java) 与 [`KafkaCallLogConsumer.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/kafka/KafkaCallLogConsumer.java) 异步投递和消费调用日志，可设置 `KAFKA_ENABLED=false` 关闭 Kafka。开启 MySQL 持久化时，[`CallLogBatchWriter.java`](gateway-observability/src/main/java/com/aegis/gateway/observability/sink/CallLogBatchWriter.java) 支持每 20 条或 2 秒批量 `saveAll` 写入 `llm_call_log`。
 
 </details>
 
@@ -236,25 +236,32 @@ flowchart LR
 
 ### 1. 网关吞吐与额外开销基准压测
 
-使用仓库内置的 JDK 21 虚拟线程压测工具 [`benchmark/AegisLoadTest.java`](benchmark/AegisLoadTest.java)（测试环境：Windows 11 / JDK 23（编译目标 21）/ 40 并发虚拟线程 / 每组 200 请求 / 上游 Mock LLM 配置固定 `TTFT = 120ms`，JIT 预热后实测）：
+使用仓库内置的 JDK 21 虚拟线程压测工具 [`benchmark/AegisLoadTest.java`](benchmark/AegisLoadTest.java) 对「直连 Mock LLM」「经网关，绕过语义缓存」与「经网关，命中预热语义缓存」三组场景（每组 200 请求）进行对比实测：
 
-| 压测场景 | 请求总数 | 成功率 | 吞吐量 (QPS) | Avg 延迟 | P50 延迟 | P95 延迟 | P99 延迟 | 缓存命中率 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. 直连上游 Mock LLM（基线）** | 200 | 100.0% | 181.4 | 205.1 ms | 138 ms | 514 ms | 517 ms | 0.0% |
-| **2. 经 Aegis 网关（全治理链路开启，禁缓存）** | 200 | 100.0% | **239.7** | **155.5 ms** | **151 ms** | **204 ms** | **230 ms** | 0.0% |
-| **3. 经 Aegis 网关（开启语义缓存）** | 200 | 100.0% | **1532.9** | **24.0 ms** | **21 ms** | **54 ms** | **75 ms** | **100.0%** |
+| 压测场景 | 请求数 | 成功率 | QPS | 平均延迟 | P50 | P95 | P99 | 缓存命中率 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **直连 Mock LLM** | 200 | 100% | 293.3 | 135.3 ms | 136 ms | 145 ms | 151 ms | 0% |
+| **经网关，绕过语义缓存** | 200 | 100% | 255.3 | 149.5 ms | 148 ms | 172 ms | 180 ms | 0% |
+| **经网关，命中预热语义缓存** | 200 | 100% | **4,476.1** | **7.8 ms** | **6 ms** | **20 ms** | **28 ms** | **100%** |
 
-- **极低治理开销**：在完整开启鉴权、ACL、输入/输出安全护栏、双维限流、动态路由与异步审计的情况下，P50 仅比直连增加约 **13 ms**；且得益于 Reactor Netty `WebClient` 连接池复用，高并发长尾延迟（P95 `204 ms` vs 直连 `514 ms`）反而更加平稳。
-- **高频问答加速**：命中语义缓存后吞吐量提升 **6.4 倍**（达 **1532.9 QPS**），P50 响应延迟降至 **21 ms**。
+- **极低治理开销**：在完整开启鉴权、ACL、输入/输出安全护栏、双维限流、动态路由与异步审计后，绕过语义缓存时 P50 仅比直连增加 **+12 ms**（`136 → 148 ms`，平均延迟 `+14.2 ms`），三组场景成功率均为 **100%**。
+- **高频问答加速**：命中预热语义缓存后吞吐量跃升至 **4,476.1 QPS**（较网关绕过缓存提升 **17.5×**，较直连提升 **15.3×**），P50 响应延迟降至 **6 ms**（**-95.9%**），P99 仅 **28 ms**。
 
-### 2. 接入真实 DeepSeek (`deepseek-v4-pro`) 流式实测
+### 2. 真实上游语义缓存收益与误命中边界实测
 
-在生产配置下对接 `https://api.deepseek.com/v1` 进行 SSE 长文本流式生成实测：
+在真实上游模型调用下，按 6 题一组对比「原题预热 / 原题重放 / 同义改写 / 正确答案已变的相似反例」的命中率、准确率、延迟与估算费用变化：
 
-| 调用轮次 | 路由模型 → 实际通道 | 首字延迟 (TTFT) | 总耗时 | 消耗 Tokens | 上游 Token 成本 |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **首次长文本流式请求（Cache MISS）** | `reasoning-pro` → `deepseek-pro-primary` | `294 ms` | `11,847 ms` | `1,451` | 按实计费 + TPM 校准 |
-| **相似问法再次请求（Cache HIT）** | `reasoning-pro` → `semantic-cache` | **`< 10 ms`** | **`< 50 ms`（流式回放）** | **`0`** | **节省 100%** |
+| 场景 | 缓存命中 | 答对 | 首字 P50 | 总延迟 P50 | 上游 Token | 该组估算费用 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 同义改写，绕过缓存 | 0/6 | 6/6 | 1,341.5 ms | 1,342.5 ms | 933 | $0.000882 |
+| 原题首次请求，预热缓存 | 0/6 | 6/6 | 1,409.5 ms | 1,411.5 ms | 898 | $0.000817 |
+| **原题重放** | **6/6** | **6/6** | **12 ms** | **12 ms** | **0** | **$0** |
+| **同义改写，允许缓存** | **3/6** | **6/6** | **722.5 ms** | **724 ms** | **477** | **$0.000469** |
+| 相似问法，正确答案已变 | 6/6 | **0/6** | 13.5 ms | 14.5 ms | 0 | $0 |
+| 同一批反例，绕过缓存 | 0/6 | **6/6** | 1,422.5 ms | 1,425 ms | 1,046 | $0.001108 |
+
+- **原题重放与同义改写收益**：原题重放实现 **6/6 命中、6/6 答对**，首字 P50 由 `1,409.5 ms` 降至 **12 ms**、上游 Token 与费用均降为 **0**；同义改写允许缓存时命中 **3/6** 且保持 **6/6 全部答对**，总延迟 P50 降低 **46.1%**（`1,342.5 → 724 ms`），上游 Token 节省 **48.9%**（`933 → 477`），估算费用降低 **46.8%**（`$0.000882 → $0.000469`）。
+- **误命中边界验证**：当问题表述相似但事实答案已变化时，强行复用缓存虽快（`14.5 ms`）却导致 **0/6 全部误命中**；通过 `X-Aegis-No-Cache: true` 绕过缓存后即可恢复 **6/6 正确**——这也正是 Aegis 对多轮上下文、高随机性采样、工具调用与强时效请求内置防误命中红线的工程依据。
 
 > 一键复现压测：`java benchmark/AegisLoadTest.java`（标准 k6 脚本与动态故障注入说明见 [`benchmark/README.md`](benchmark/README.md)）。
 
