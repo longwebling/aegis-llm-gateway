@@ -93,27 +93,48 @@ export async function chat(opts: ChatOptions): Promise<ChatResult> {
   let buffer = ''
   let content = ''
   let ttftMs: number | null = null
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      if (!line.startsWith('data:')) continue
-      const payload = line.slice(5).trim()
-      if (!payload || payload === '[DONE]') continue
-      try {
-        const delta: string | undefined = JSON.parse(payload)?.choices?.[0]?.delta?.content
-        if (delta) {
+  let finished = false
+  const result = (error?: string): ChatResult => ({
+    ...base, ttftMs, totalMs: Math.round(performance.now() - start), content, error,
+  })
+  try {
+    for (;;) {
+      const packet = await reader.read().catch(error => {
+        if (opts.signal?.aborted) throw error
+        return null
+      })
+      if (!packet) return result('MID_STREAM_ERROR')
+      const { done, value } = packet
+      buffer += decoder.decode(value, { stream: !done })
+      const frames = buffer.split(/\r?\n\r?\n/)
+      if (!done) buffer = frames.pop() ?? ''
+      for (const frame of frames) {
+        const lines = frame.split(/\r?\n/)
+        const isError = lines.some(line => /^event:\s*error\s*$/.test(line))
+        const payload = lines.filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).trimStart()).join('\n').trim()
+        if (isError && !payload) return result('MID_STREAM_ERROR')
+        if (!payload) continue
+        if (payload === '[DONE]') return result()
+        let chunk
+        try {
+          chunk = JSON.parse(payload)
+        } catch {
+          return result(isError ? 'MID_STREAM_ERROR' : 'INVALID_STREAM_CHUNK')
+        }
+        if (isError || chunk?.error) return result(chunk?.error?.code || 'MID_STREAM_ERROR')
+        const choice = chunk?.choices?.[0]
+        if (choice?.finish_reason) finished = true
+        const delta = choice?.delta?.content
+        if (typeof delta === 'string' && delta) {
           if (ttftMs === null) ttftMs = Math.round(performance.now() - start)
           content += delta
           opts.onDelta?.(delta)
         }
-      } catch {
-        /* ignore keep-alive / partial frames */
       }
+      if (done) return result(finished ? undefined : 'INCOMPLETE_STREAM')
     }
+  } finally {
+    reader.releaseLock()
   }
-  return { ...base, ttftMs, totalMs: Math.round(performance.now() - start), content }
 }

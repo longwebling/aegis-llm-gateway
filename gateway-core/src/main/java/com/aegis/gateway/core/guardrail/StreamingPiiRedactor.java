@@ -84,14 +84,20 @@ public class StreamingPiiRedactor {
             String finishReason = firstChoice.path("finish_reason").asText(null);
 
             // 若遇到 finish_reason 且没有新内容，先全量 flush 再放行尾帧
-            if (finishReason != null && !finishReason.isEmpty() && (contentNode.isMissingNode() || contentNode.isNull())) {
+            if (finishReason != null && !finishReason.isEmpty() && contentNode.asText("").isEmpty()) {
                 List<ServerSentEvent<String>> out = new ArrayList<>();
                 flushRemainingInto(out);
                 out.add(event);
                 return out;
             }
 
-            if (contentNode.isTextual()) {
+            if (contentNode.isTextual() && !contentNode.asText().isEmpty()) {
+                // 最后一帧同时含正文和结束原因时，只替换正文，保留原始结束原因。
+                if (finishReason != null && !finishReason.isEmpty()) {
+                    String safe = guardrailService.redactPii(buffer.append(contentNode.asText()).toString());
+                    buffer.setLength(0);
+                    return List.of(buildChunkEvent(objNode, safe));
+                }
                 lastTemplateChunk.set(objNode.deepCopy());
                 buffer.append(contentNode.asText());
 
@@ -109,12 +115,6 @@ public class StreamingPiiRedactor {
                     buffer.setLength(0);
                     buffer.append(forced);
                     emitLen = Math.max(0, buffer.length() - windowSize);
-                }
-
-                if (finishReason != null && !finishReason.isEmpty()) {
-                    List<ServerSentEvent<String>> out = new ArrayList<>();
-                    flushRemainingInto(out);
-                    return out;
                 }
 
                 if (emitLen <= 0) {

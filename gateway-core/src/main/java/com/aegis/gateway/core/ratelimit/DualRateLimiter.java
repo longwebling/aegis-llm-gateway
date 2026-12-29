@@ -143,7 +143,7 @@ public class DualRateLimiter {
     private void reconcileLocal(GatewayProperties.TenantConfig tenant, int delta) {
         LocalBucket bucket = localBuckets.get(tenant.getTenantId());
         if (bucket != null) {
-            bucket.reconcile(tenant.getTpmLimit(), delta);
+            bucket.reconcile(tenant.getRpmLimit(), tenant.getTpmLimit(), delta);
         }
     }
 
@@ -176,12 +176,10 @@ public class DualRateLimiter {
             return RateLimitDecision.ok((long) rpmTokens, (long) tpmTokens);
         }
 
-        synchronized void reconcile(long tpmCap, int delta) {
-            long now = System.currentTimeMillis();
-            long elapsed = Math.max(0L, now - lastRefillMs);
-            tpmTokens = Math.min(tpmCap, tpmTokens + elapsed * (tpmCap / 60000.0));
+        synchronized void reconcile(int rpmCap, long tpmCap, int delta) {
+            // 两个桶共用补充时间戳，推进时间前必须同时补充。
+            refill(rpmCap, tpmCap, System.currentTimeMillis());
             tpmTokens = Math.max(0.0, Math.min(tpmCap, tpmTokens + delta));
-            lastRefillMs = now;
         }
 
         private void refill(int rpmCap, long tpmCap, long now) {

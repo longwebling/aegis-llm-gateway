@@ -28,9 +28,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -79,7 +76,7 @@ public class ResilientLlmOrchestrator {
                                                            IntConsumer onActualTokens,
                                                            Consumer<String> onReplyCompleted) {
         List<ProviderChannelConfig> candidates = dynamicRouter.resolveCandidateChannels(request.getModel());
-        return tryStreamCandidate(traceId, tenantId, request, candidates, 0, onActualTokens, onReplyCompleted);
+        return Flux.defer(() -> tryStreamCandidate(traceId, tenantId, request, candidates, 0, onActualTokens, onReplyCompleted));
     }
 
     public Mono<EmbeddingResponse> executeEmbeddings(String traceId,
@@ -200,53 +197,46 @@ public class ResilientLlmOrchestrator {
         CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("channel-" + channel.getChannelName());
         long startNanos = System.nanoTime();
 
-        AtomicBoolean firstTokenEmitted = new AtomicBoolean(false);
-        AtomicLong firstTokenNanos = new AtomicLong(-1L);
-        AtomicInteger promptTokens = new AtomicInteger(0);
-        AtomicInteger completionTokens = new AtomicInteger(0);
-        AtomicInteger totalTokens = new AtomicInteger(0);
-        StringBuilder replyAccumulator = new StringBuilder();
-
+        StreamState state = new StreamState();
         return adapter.chatCompletionStream(channel, request)
+                .concatMapIterable(state::accept)
+                .concatWith(Flux.defer(() -> state.terminated
+                        ? Flux.empty()
+                        : Flux.error(new GatewayException(502, "INCOMPLETE_STREAM",
+                                "Upstream ended without finish_reason or [DONE]"))))
                 .transformDeferred(CircuitBreakerOperator.of(cb))
-                .doOnNext(event -> {
-                    if (firstTokenEmitted.compareAndSet(false, true)) {
-                        firstTokenNanos.set(System.nanoTime());
-                    }
-                    inspectStreamChunk(event.data(), promptTokens, completionTokens, totalTokens, replyAccumulator);
-                })
                 .doOnComplete(() -> {
                     long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
-                    long ttftMs = firstTokenNanos.get() > 0 ? (firstTokenNanos.get() - startNanos) / 1_000_000 : -1;
-                    if (totalTokens.get() > 0) {
-                        onActualTokens.accept(totalTokens.get());
+                    long ttftMs = state.firstTokenNanos > 0 ? (state.firstTokenNanos - startNanos) / 1_000_000 : -1;
+                    if (state.totalTokens > 0) {
+                        onActualTokens.accept(state.totalTokens);
                     }
-                    if (onReplyCompleted != null && !replyAccumulator.isEmpty()) {
-                        onReplyCompleted.accept(replyAccumulator.toString());
+                    if (onReplyCompleted != null && !state.reply.isEmpty()) {
+                        onReplyCompleted.accept(state.reply.toString());
                     }
 
-                    BigDecimal cost = AsyncCallEventPublisher.calculateCost(channel, promptTokens.get(), completionTokens.get());
+                    BigDecimal cost = AsyncCallEventPublisher.calculateCost(channel, state.promptTokens, state.completionTokens);
                     publishEvent(new LlmCallEvent(traceId, tenantId, request.getModel(), channel.getChannelName(),
-                            200, true, ttftMs, totalMs, promptTokens.get(), completionTokens.get(), cost, false, null, Instant.now()));
+                            200, true, ttftMs, totalMs, state.promptTokens, state.completionTokens, cost, false, null, Instant.now()));
 
                     log.info("[traceId={}] Stream succeeded | model={} -> channel={} | ttft={}ms | total={}ms | tokens={}",
-                            traceId, request.getModel(), channel.getChannelName(), ttftMs, totalMs, totalTokens.get());
+                            traceId, request.getModel(), channel.getChannelName(), ttftMs, totalMs, state.totalTokens);
                 })
                 .doOnCancel(() -> log.warn("[traceId={}] Client disconnected early; upstream cancelled | channel={}",
                         traceId, channel.getChannelName()))
                 .onErrorResume(ex -> {
-                    if (!firstTokenEmitted.get() && index + 1 < candidates.size() && isRetryableForFailover(ex)) {
+                    if (!state.committed && index + 1 < candidates.size() && isRetryableForFailover(ex)) {
                         log.warn("[traceId={}] Pre-first-token failure on [{}] ({}), failing over to [{}]",
                                 traceId, channel.getChannelName(), ex.getMessage(), candidates.get(index + 1).getChannelName());
                         return tryStreamCandidate(traceId, tenantId, request, candidates, index + 1, onActualTokens, onReplyCompleted);
                     }
                     long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
-                    long ttftMs = firstTokenNanos.get() > 0 ? (firstTokenNanos.get() - startNanos) / 1_000_000 : -1;
-                    if (firstTokenEmitted.get()) {
+                    long ttftMs = state.firstTokenNanos > 0 ? (state.firstTokenNanos - startNanos) / 1_000_000 : -1;
+                    if (state.committed) {
                         log.error("[traceId={}] Mid-stream failure on [{}] after first token emitted; skipping failover to avoid corrupted output: {}",
                                 traceId, channel.getChannelName(), ex.getMessage());
                         publishEvent(new LlmCallEvent(traceId, tenantId, request.getModel(), channel.getChannelName(),
-                                502, true, ttftMs, totalMs, promptTokens.get(), completionTokens.get(), BigDecimal.ZERO,
+                                502, true, ttftMs, totalMs, state.promptTokens, state.completionTokens, BigDecimal.ZERO,
                                 false, "MID_STREAM_ERROR: " + ex.getMessage(), Instant.now()));
                         return Flux.just(ServerSentEvent.<String>builder()
                                 .event("error")
@@ -291,36 +281,71 @@ public class ResilientLlmOrchestrator {
         return new GatewayException(502, "UPSTREAM_UNAVAILABLE", "All upstream channels failed: " + ex.getMessage());
     }
 
-    private void inspectStreamChunk(String data,
-                                    AtomicInteger promptTokens,
-                                    AtomicInteger completionTokens,
-                                    AtomicInteger totalTokens,
-                                    StringBuilder replyAccumulator) {
-        if (data == null || data.isBlank() || GatewayConstants.SSE_DONE.equals(data.trim())) {
-            return;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(data);
-            JsonNode choices = root.path("choices");
-            if (choices.isArray() && !choices.isEmpty()) {
-                JsonNode content = choices.get(0).path("delta").path("content");
-                if (content.isTextual()) {
-                    replyAccumulator.append(content.asText());
+    // 每次通道尝试独立维护状态，Reactor 按顺序交付信号。
+    private final class StreamState {
+        private ServerSentEvent<String> pendingRole;
+        private boolean committed;
+        private boolean terminated;
+        private long firstTokenNanos = -1;
+        private int promptTokens;
+        private int completionTokens;
+        private int totalTokens;
+        private final StringBuilder reply = new StringBuilder();
+
+        private List<ServerSentEvent<String>> accept(ServerSentEvent<String> event) {
+            String data = event.data();
+            if ("error".equals(event.event())) {
+                throw new GatewayException(502, "UPSTREAM_STREAM_ERROR", "Upstream sent an error event");
+            }
+            if (data == null || data.isBlank()) {
+                return List.of(event);
+            }
+            if (GatewayConstants.SSE_DONE.equals(data.trim())) {
+                terminated = true;
+            } else {
+                JsonNode root;
+                try {
+                    root = objectMapper.readTree(data);
+                } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+                    throw new GatewayException(502, "INVALID_STREAM_CHUNK", "Invalid upstream SSE JSON");
+                }
+                if (root.hasNonNull("error")) {
+                    throw new GatewayException(502, "UPSTREAM_STREAM_ERROR", "Upstream sent an error payload");
+                }
+                JsonNode usage = root.path("usage");
+                promptTokens = usage.path("prompt_tokens").asInt(promptTokens);
+                completionTokens = usage.path("completion_tokens").asInt(completionTokens);
+                totalTokens = usage.path("total_tokens").asInt(totalTokens);
+
+                JsonNode choice = root.path("choices").path(0);
+                JsonNode delta = choice.path("delta");
+                String content = delta.path("content").asText("");
+                reply.append(content);
+                boolean generated = !content.isEmpty()
+                        || !delta.path("reasoning_content").asText("").isEmpty()
+                        || !delta.path("reasoning").asText("").isEmpty()
+                        || !delta.path("tool_calls").isEmpty()
+                        || delta.hasNonNull("function_call")
+                        || !delta.path("refusal").asText("").isEmpty();
+                if (generated && firstTokenNanos < 0) {
+                    firstTokenNanos = System.nanoTime();
+                }
+                terminated |= !choice.path("finish_reason").asText("").isBlank();
+                if (!committed && !generated && !terminated) {
+                    // 仅保留角色帧，避免重试后混入主通道 ID 或无限积累空增量。
+                    if (delta.hasNonNull("role")) {
+                        pendingRole = event;
+                    }
+                    return List.of();
                 }
             }
-            JsonNode usage = root.path("usage");
-            if (!usage.isMissingNode() && !usage.isNull()) {
-                if (usage.path("prompt_tokens").isInt()) {
-                    promptTokens.set(usage.path("prompt_tokens").asInt());
-                }
-                if (usage.path("completion_tokens").isInt()) {
-                    completionTokens.set(usage.path("completion_tokens").asInt());
-                }
-                if (usage.path("total_tokens").isInt() && usage.path("total_tokens").asInt() > 0) {
-                    totalTokens.set(usage.path("total_tokens").asInt());
-                }
+            committed = true;
+            if (pendingRole != null) {
+                var role = pendingRole;
+                pendingRole = null;
+                return List.of(role, event);
             }
-        } catch (Exception ignored) {
+            return List.of(event);
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.aegis.gateway.common.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -48,6 +49,7 @@ public class ChatCompletionRequest {
 
     private String user;
 
+    @JsonIgnore
     public boolean isStreamEnabled() {
         return Boolean.TRUE.equals(stream);
     }

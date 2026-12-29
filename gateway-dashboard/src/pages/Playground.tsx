@@ -150,6 +150,9 @@ export default function Playground() {
                 <span className="inline-flex items-center gap-1.5">
                   HTTP <StatusBadge status={result.status} />
                 </span>
+                {result.error && result.status >= 200 && result.status < 300 && (
+                  <span role="alert" className="text-bad">流式响应中断，回答不完整（{result.error}）</span>
+                )}
                 <span className="inline-flex items-center gap-1.5">
                   Cache <Badge tone={result.cache === 'HIT' ? 'ok' : 'neutral'}>{result.cache}</Badge>
                 </span>
