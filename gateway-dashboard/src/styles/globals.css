@@ -2,22 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Aegis 设计令牌 —— Linear 极简暗黑。改品牌色只需改 --accent。 */
+/* Aegis 控制台设计令牌 —— Supabase 暖炭墨绿 × Preline 精密工程工艺 */
 @layer base {
   :root {
-    --bg: 220 9% 3.5%;          /* #08090a */
-    --panel: 210 6% 6%;         /* #0f1011 */
-    --elevated: 220 5% 8.5%;    /* #141516 */
-    --line: 225 6% 13%;         /* #1f2023 */
-    --fg: 180 4% 97%;           /* #f7f8f8 */
-    --muted: 218 6% 57%;        /* #8a8f98 */
-    --subtle: 220 6% 39%;       /* #5c6069 */
-    --accent: 235 57% 60%;      /* #5e6ad2 */
-    --accent-soft: 235 77% 72%; /* #7c86f0 */
-    --ok: 151 42% 51%;          /* #4cb782 */
-    --warn: 45 87% 62%;         /* #f2c94c */
-    --bad: 0 79% 63%;           /* #eb5757 */
-    --info: 209 97% 65%;        /* #4ea7fc */
+    --bg: 120 3% 7.6%;           /* #131413 暖炭主画布 */
+    --sidebar: 120 3% 6.3%;      /* #101110 深一层侧栏 */
+    --panel: 150 4% 9.8%;        /* #181a19 面板表面 */
+    --elevated: 150 3% 12.5%;    /* #1f2120 悬浮 / 表头 / 激活控件 */
+    --line: 120 3% 15.3%;        /* #262826 1px 清晰结构细边框 */
+    --line-strong: 120 3% 20.5%; /* #333633 控件 hover / focus 边 */
+    --fg: 150 7% 93.3%;          /* #edefee 暖白主字 */
+    --muted: 150 1% 60%;         /* #989a99 正文与辅助指标 */
+    --subtle: 140 2% 42.5%;      /* #6b6e6c 表头标签与弱提示 */
+    --accent: 154 100% 19.4%;    /* #006338 森林绿主按钮底色 */
+    --accent-soft: 153 60% 53%;  /* #3ecf8e 翡翠绿强调边与主曲线 */
+    --ok: 153 60% 53%;           /* #3ecf8e */
+    --warn: 38 91% 55%;          /* #f5a524 */
+    --bad: 358 75% 59%;          /* #e5484d */
+    --info: 213 94% 68%;         /* #60a5fa */
     color-scheme: dark;
   }
 
@@ -27,34 +29,35 @@
 
   body {
     @apply bg-bg text-fg font-sans antialiased;
-    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     font-size: 14px;
   }
 
-  ::selection { background: hsl(var(--accent) / 0.35); }
+  ::selection { background: hsl(var(--accent-soft) / 0.25); color: hsl(var(--fg)); }
 
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-thumb { background: hsl(var(--line)); border-radius: 8px; }
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-thumb { background: hsl(var(--line-strong)); border-radius: 6px; }
   ::-webkit-scrollbar-track { background: transparent; }
 }
 
 @layer components {
   .tnum { font-variant-numeric: tabular-nums; }
-  .panel { @apply rounded-xl border border-line bg-panel; }
-  .label { @apply text-[12px] font-medium text-muted; }
-  .focus-ring { @apply outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-0; }
-  .input {
-    @apply h-8 rounded-md border border-line bg-bg px-2.5 text-[13px] text-fg placeholder:text-subtle focus-ring transition-colors hover:border-subtle/60;
+  .panel {
+    @apply rounded-lg border border-line bg-panel shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)];
   }
-  .grid-bg {
-    background-image:
-      linear-gradient(hsl(var(--line) / 0.5) 1px, transparent 1px),
-      linear-gradient(90deg, hsl(var(--line) / 0.5) 1px, transparent 1px);
-    background-size: 32px 32px;
+  .label { @apply text-[12px] font-medium text-muted; }
+  .focus-ring {
+    @apply outline-none focus-visible:border-accent-soft/60 focus-visible:ring-2 focus-visible:ring-accent-soft/20 focus-visible:ring-offset-0;
+  }
+  .input {
+    @apply h-8 rounded-md border border-line bg-bg px-2.5 text-[13px] text-fg placeholder:text-subtle focus-ring transition-colors hover:border-line-strong;
+  }
+  .table-head {
+    @apply bg-elevated/55 text-left text-[11.5px] font-medium tracking-[0.015em] text-muted border-b border-line whitespace-nowrap;
   }
 }
 
-/* 演示模式（DeepMind Science 编辑风暗黑令牌，独立于控制台主色） */
+/* 演示模式（DeepMind Science 编辑风暗黑令牌，独立于控制台主色，保持原样） */
 .showcase-root {
   --dm-bg: #121317;
   --dm-surface: #18191d;
@@ -91,5 +94,5 @@
 }
 
 /* Recharts 细节统一 */
-.recharts-cartesian-axis-tick-value { fill: hsl(var(--subtle)); font-size: 12px; }
-.recharts-tooltip-cursor { stroke: hsl(var(--line)); }
+.recharts-cartesian-axis-tick-value { fill: hsl(var(--subtle)); font-size: 11.5px; font-family: "JetBrains Mono Variable", ui-monospace, monospace; }
+.recharts-tooltip-cursor { stroke: hsl(var(--line-strong)); }

@@ -3,13 +3,13 @@ import { fmtMs, STAGE_META } from '@/lib/format'
 import type { Stage, TimeSeries } from '@/lib/types'
 
 const C = {
-  grid: '#1a1b1e',
-  accent: '#7c86f0',
-  ok: '#4cb782',
-  bad: '#eb5757',
-  warn: '#f2c94c',
-  info: '#4ea7fc',
-  muted: '#8a8f98',
+  grid: '#222522',
+  accent: '#3ecf8e',
+  ok: '#2dd4bf',
+  bad: '#e5484d',
+  warn: '#f5a524',
+  info: '#60a5fa',
+  muted: '#858886',
 }
 
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
@@ -43,15 +43,17 @@ function ChartTooltip({
 }) {
   if (!active || !payload?.length) return null
   return (
-    <div className="rounded-lg border border-line bg-elevated/95 px-3 py-2 text-[12px] shadow-xl backdrop-blur">
-      <div className="mb-1 text-subtle font-mono">{label ? hhmmss(label) : ''}</div>
-      {payload.map((p) => (
-        <div key={p.name} className="flex items-center gap-2">
-          <span className="size-2 rounded-full" style={{ background: p.color }} />
-          <span className="text-muted">{p.name}</span>
-          <span className="ml-auto pl-4 tnum font-medium text-fg">{unit === 'ms' ? fmtMs(p.value) : p.value}</span>
-        </div>
-      ))}
+    <div className="rounded-md border border-line-strong bg-panel/95 px-3 py-2 text-[12px] shadow-[0_10px_28px_rgba(0,0,0,0.5)] backdrop-blur">
+      <div className="mb-1.5 text-subtle font-mono text-[11px]">{label ? hhmmss(label) : ''}</div>
+      <div className="space-y-1">
+        {payload.map((p) => (
+          <div key={p.name} className="flex items-center gap-2">
+            <span className="size-1.5 rounded-full" style={{ background: p.color }} />
+            <span className="text-muted">{p.name}</span>
+            <span className="ml-auto pl-4 font-mono tnum font-medium text-fg">{unit === 'ms' ? fmtMs(p.value) : p.value}</span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -60,28 +62,28 @@ const axisProps = {
   axisLine: false,
   tickLine: false,
   tickMargin: 8,
-  minTickGap: 40,
+  minTickGap: 42,
 } as const
 
-/** 吞吐：成功 / 本地拦截 / 上游失败 独立面积曲线（避免 0 值堆叠线覆盖成功蓝线） */
+/** 吞吐：成功 / 本地拦截 / 上游失败 独立面积曲线（暖炭翡翠色系） */
 export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; height?: number }) {
   const rows = toRows(data)
   const hasBlocked = rows.some((r) => r.blocked > 0)
   const hasErrors = rows.some((r) => r.errors > 0)
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <AreaChart data={rows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+      <AreaChart data={rows} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
         <defs>
           <linearGradient id="gSuccess" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.accent} stopOpacity={0.45} />
+            <stop offset="0" stopColor={C.accent} stopOpacity={0.32} />
             <stop offset="1" stopColor={C.accent} stopOpacity={0} />
           </linearGradient>
           <linearGradient id="gBad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.bad} stopOpacity={0.4} />
+            <stop offset="0" stopColor={C.bad} stopOpacity={0.32} />
             <stop offset="1" stopColor={C.bad} stopOpacity={0} />
           </linearGradient>
           <linearGradient id="gWarn" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.warn} stopOpacity={0.35} />
+            <stop offset="0" stopColor={C.warn} stopOpacity={0.28} />
             <stop offset="1" stopColor={C.warn} stopOpacity={0} />
           </linearGradient>
         </defs>
@@ -94,7 +96,7 @@ export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; hei
           dataKey="success"
           name="成功"
           stroke={C.accent}
-          strokeWidth={1.8}
+          strokeWidth={1.75}
           fill="url(#gSuccess)"
           activeDot={{ r: 3.5 }}
           isAnimationActive={false}
@@ -129,28 +131,28 @@ export function LatencyChart({ data, slo = 800, height = 220 }: { data?: TimeSer
   const rows = toRows(data)
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={rows} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
+      <LineChart data={rows} margin={{ top: 8, right: 10, left: -8, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke={C.grid} />
         <XAxis dataKey="t" tickFormatter={hhmm} {...axisProps} />
-        <YAxis tickFormatter={(v) => fmtMs(v)} {...axisProps} width={52} />
+        <YAxis tickFormatter={(v) => fmtMs(v)} {...axisProps} width={54} />
         <Tooltip content={<ChartTooltip unit="ms" />} />
         <ReferenceLine
           y={slo}
           stroke={C.bad}
-          strokeDasharray="5 4"
-          strokeOpacity={0.7}
-          label={{ value: `SLO ${slo}ms`, position: 'insideTopRight', fill: C.bad, fontSize: 12 }}
+          strokeDasharray="4 4"
+          strokeOpacity={0.65}
+          label={{ value: `SLO ${slo}ms`, position: 'insideTopRight', fill: C.bad, fontSize: 11.5 }}
         />
         <Line type="monotone" dataKey="p95" name="P95" stroke={C.warn} strokeWidth={1.6} dot={false} connectNulls isAnimationActive={false} />
         <Line type="monotone" dataKey="p50" name="P50" stroke={C.info} strokeWidth={1.6} dot={false} connectNulls isAnimationActive={false} />
-        <Line type="monotone" dataKey="ttft" name="TTFT" stroke={C.ok} strokeWidth={1.2} strokeDasharray="3 3" dot={false} connectNulls isAnimationActive={false} />
+        <Line type="monotone" dataKey="ttft" name="TTFT" stroke={C.accent} strokeWidth={1.3} strokeDasharray="3 3" dot={false} connectNulls isAnimationActive={false} />
       </LineChart>
     </ResponsiveContainer>
   )
 }
 
-/** 拦截分布环形图 */
-export function BlockedDonut({ data, size = 168 }: { data?: Partial<Record<Stage, number>>; size?: number }) {
+/** 拦截分布环形图（宽敞版：彻底避免中文治理层标签被截断） */
+export function BlockedDonut({ data, size = 148 }: { data?: Partial<Record<Stage, number>>; size?: number }) {
   const rows = Object.entries(data ?? {})
     .map(([k, v]) => ({ stage: k as Stage, value: v ?? 0 }))
     .filter((r) => r.value > 0)
@@ -158,57 +160,61 @@ export function BlockedDonut({ data, size = 168 }: { data?: Partial<Record<Stage
   const all = (Object.keys(data ?? {}) as Stage[]).map((s) => ({ stage: s, value: data?.[s] ?? 0 }))
 
   return (
-    <div className="flex items-center gap-5">
+    <div className="flex flex-col sm:flex-row items-center gap-6">
       <div className="relative shrink-0" style={{ width: size, height: size }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
               data={total ? rows : [{ stage: 'NONE', value: 1 }]}
               dataKey="value"
-              innerRadius={size * 0.36}
+              innerRadius={size * 0.37}
               outerRadius={size * 0.48}
-              paddingAngle={total && rows.length > 1 ? 3 : 0}
+              paddingAngle={total && rows.length > 1 ? 2.5 : 0}
               stroke="none"
               isAnimationActive={false}
             >
               {(total ? rows : [{ stage: 'NONE' as const, value: 1 }]).map((r) => (
-                <Cell key={r.stage} fill={r.stage === 'NONE' ? '#1f2023' : STAGE_META[r.stage as Stage].color} />
+                <Cell key={r.stage} fill={r.stage === 'NONE' ? '#262826' : STAGE_META[r.stage as Stage].color} />
               ))}
             </Pie>
           </PieChart>
         </ResponsiveContainer>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <div className="text-[22px] font-semibold tnum">{total}</div>
-          <div className="text-[12px] text-subtle">次拦截</div>
+          <div className="font-display text-[24px] font-semibold leading-none tracking-[-0.03em] tnum">{total}</div>
+          <div className="mt-1 text-[11.5px] text-subtle">次拦截</div>
         </div>
       </div>
-      <div className="flex-1 space-y-2 min-w-0">
-        {all.map((r) => (
-          <div key={r.stage} className="flex items-center gap-2 text-[12px]">
-            <span className="size-2 rounded-sm shrink-0" style={{ background: STAGE_META[r.stage].color }} />
-            <span className="text-muted truncate">{STAGE_META[r.stage].label}</span>
-            <span className="ml-auto tnum text-fg">{r.value}</span>
-            <span className="w-10 text-right tnum text-subtle">{total ? Math.round((r.value / total) * 100) : 0}%</span>
-          </div>
-        ))}
+
+      <div className="flex-1 w-full divide-y divide-line/60 min-w-0">
+        {all.map((r) => {
+          const pct = total ? Math.round((r.value / total) * 100) : 0
+          return (
+            <div key={r.stage} className="flex items-center gap-2.5 py-1.5 text-[12.5px]">
+              <span className="size-2 rounded-[2px] shrink-0" style={{ background: STAGE_META[r.stage].color }} />
+              <span className="text-muted whitespace-nowrap">{STAGE_META[r.stage].label}</span>
+              <span className="ml-auto font-mono tnum text-fg">{r.value}</span>
+              <span className="w-11 text-right font-mono tnum text-[11.5px] text-subtle">{pct}%</span>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
 }
 
 /** 微型趋势线 */
-export function Sparkline({ values, color = C.accent, height = 28 }: { values: number[]; color?: string; height?: number }) {
+export function Sparkline({ values, color = C.accent, height = 26 }: { values: number[]; color?: string; height?: number }) {
   const rows = values.map((v, i) => ({ i, v }))
   return (
     <ResponsiveContainer width="100%" height={height}>
       <AreaChart data={rows} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={`spark-${color.slice(1)}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={color} stopOpacity={0.3} />
+            <stop offset="0" stopColor={color} stopOpacity={0.26} />
             <stop offset="1" stopColor={color} stopOpacity={0} />
           </linearGradient>
         </defs>
-        <Area type="monotone" dataKey="v" stroke={color} strokeWidth={1.3} fill={`url(#spark-${color.slice(1)})`} isAnimationActive={false} />
+        <Area type="monotone" dataKey="v" stroke={color} strokeWidth={1.35} fill={`url(#spark-${color.slice(1)})`} isAnimationActive={false} />
       </AreaChart>
     </ResponsiveContainer>
   )

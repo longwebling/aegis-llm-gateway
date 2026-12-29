@@ -8,9 +8,13 @@ export default {
     extend: {
       colors: {
         bg: 'hsl(var(--bg) / <alpha-value>)',
+        sidebar: 'hsl(var(--sidebar) / <alpha-value>)',
         panel: 'hsl(var(--panel) / <alpha-value>)',
         elevated: 'hsl(var(--elevated) / <alpha-value>)',
-        line: 'hsl(var(--line) / <alpha-value>)',
+        line: {
+          DEFAULT: 'hsl(var(--line) / <alpha-value>)',
+          strong: 'hsl(var(--line-strong) / <alpha-value>)',
+        },
         fg: 'hsl(var(--fg) / <alpha-value>)',
         muted: 'hsl(var(--muted) / <alpha-value>)',
         subtle: 'hsl(var(--subtle) / <alpha-value>)',
@@ -24,11 +28,16 @@ export default {
         info: 'hsl(var(--info) / <alpha-value>)',
       },
       fontFamily: {
-        sans: ['Inter', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-        showcase: ['"Google Sans Flex"', 'Inter', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        display: ['"Manrope Variable"', '"PingFang SC"', '"HarmonyOS Sans SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        sans: ['"Inter Variable"', '"PingFang SC"', '"HarmonyOS Sans SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        showcase: ['"Google Sans Flex"', '"Inter Variable"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono Variable"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },
-      borderRadius: { xl: '12px', '2xl': '16px' },
+      borderRadius: {
+        lg: '8px',
+        xl: '10px',
+        '2xl': '16px',
+      },
       keyframes: {
         'pulse-ring': { '0%': { transform: 'scale(.8)', opacity: '.8' }, '100%': { transform: 'scale(2.2)', opacity: '0' } },
         'slide-in': { from: { opacity: '0', transform: 'translateY(-4px)' }, to: { opacity: '1', transform: 'none' } },
@@ -51,7 +60,7 @@ export default {
       },
       animation: {
         'pulse-ring': 'pulse-ring 1.6s cubic-bezier(.2,.6,.4,1) infinite',
-        'slide-in': 'slide-in .3s ease-out',
+        'slide-in': 'slide-in .25s ease-out',
         'showcase-in-next': 'showcase-in-next 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
         'showcase-out-next': 'showcase-out-next 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
         'showcase-in-prev': 'showcase-in-prev 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards',

@@ -20,11 +20,11 @@ export const fmtTime = (iso: string | number) =>
 export const shortId = (id: string | null | undefined, n = 10) => (id ? id.slice(0, n) : '—')
 
 export const STAGE_META: Record<Stage, { label: string; short: string; color: string }> = {
-  AUTH: { label: '鉴权', short: 'Auth', color: '#f2994a' },
-  ACL: { label: '模型 ACL', short: 'ACL', color: '#bb87fc' },
-  GUARDRAIL: { label: '安全护栏', short: 'Guard', color: '#eb5757' },
-  CACHE: { label: '语义缓存', short: 'Cache', color: '#4cb782' },
-  RATE_LIMIT: { label: 'RPM/TPM 限流', short: 'Limit', color: '#f2c94c' },
-  ROUTER: { label: '路由', short: 'Route', color: '#4ea7fc' },
-  UPSTREAM: { label: '上游', short: 'LLM', color: '#7c86f0' },
+  AUTH: { label: '鉴权', short: 'Auth', color: '#fb923c' },
+  ACL: { label: '模型 ACL', short: 'ACL', color: '#a1a1aa' },
+  GUARDRAIL: { label: '安全护栏', short: 'Guard', color: '#e5484d' },
+  CACHE: { label: '语义缓存', short: 'Cache', color: '#2dd4bf' },
+  RATE_LIMIT: { label: 'RPM/TPM 限流', short: 'Limit', color: '#f5a524' },
+  ROUTER: { label: '路由', short: 'Route', color: '#60a5fa' },
+  UPSTREAM: { label: '上游', short: 'LLM', color: '#3ecf8e' },
 }

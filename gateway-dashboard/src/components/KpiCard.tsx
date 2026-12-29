@@ -22,13 +22,13 @@ export function KpiCard({
   children?: ReactNode
 }) {
   return (
-    <div className={cn('panel flex flex-col p-4 min-w-0', className)}>
+    <div className={cn('panel flex flex-col p-5 min-w-0', className)}>
       <div className="label">{label}</div>
-      <div className="mt-1.5 flex items-baseline gap-1">
-        <span className="text-[26px] font-semibold leading-none tracking-tight tnum">{value}</span>
+      <div className="mt-2 flex items-baseline gap-1">
+        <span className="font-display text-[28px] font-semibold leading-none tracking-[-0.03em] tnum">{value}</span>
         {unit && <span className="text-[13px] text-muted">{unit}</span>}
       </div>
-      {sub && <div className="mt-2 text-[12px] text-muted">{sub}</div>}
+      {sub && <div className="mt-2 text-[12px] text-muted tnum">{sub}</div>}
       {children}
       {spark && spark.length > 1 && (
         <div className="mt-auto pt-2 -mx-1">

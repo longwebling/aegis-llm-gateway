@@ -36,20 +36,23 @@ export interface PipelineTheme {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export const LINEAR_THEME: PipelineTheme = {
-  line: '#24262a',
-  node: '#121314',
-  nodeStroke: '#2b2d31',
-  text: '#8a8f98',
-  strong: '#e6e8ea',
-  accent: '#7c86f0',
-  cache: '#4cb782',
-  ok: '#4cb782',
-  bad: '#eb5757',
-  warn: '#f2c94c',
+export const CONSOLE_THEME: PipelineTheme = {
+  line: '#2a2d2a',
+  node: '#141615',
+  nodeStroke: '#303430',
+  text: '#989a99',
+  strong: '#edefee',
+  accent: '#3ecf8e',
+  cache: '#2dd4bf',
+  ok: '#3ecf8e',
+  bad: '#e5484d',
+  warn: '#f5a524',
   glow: false,
-  rx: 8,
+  rx: 6,
+  font: '"Inter Variable", "PingFang SC", system-ui, sans-serif',
 }
+
+export const LINEAR_THEME: PipelineTheme = CONSOLE_THEME
 
 interface Packet {
   id: number
@@ -337,8 +340,8 @@ export function PipelineFlow({
       </svg>
       {idle && (
         <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
-          <span className="rounded-full border border-line bg-bg/80 px-3 py-1 text-[12px] text-subtle backdrop-blur" style={{ fontFamily: theme.font }}>
-            等待流量… 去 Playground 发个请求或启动演示流量
+          <span className="rounded-md border border-line bg-bg/90 px-3 py-1 text-[12px] text-muted backdrop-blur" style={{ fontFamily: theme.font }}>
+            等待流量… 前往 Playground 发送测试或一键生成演示流量
           </span>
         </div>
       )}
