@@ -7,6 +7,7 @@ import com.aegis.gateway.common.dto.EmbeddingRequest;
 import com.aegis.gateway.common.dto.EmbeddingResponse;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.observability.AsyncCallEventPublisher;
+import com.aegis.gateway.core.ratelimit.TokenEstimator;
 import com.aegis.gateway.observability.event.LlmCallEvent;
 import com.aegis.gateway.provider.adapter.LlmProviderAdapter;
 import com.aegis.gateway.provider.adapter.ProviderRegistry;
@@ -23,11 +24,13 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -48,6 +51,7 @@ public class ResilientLlmOrchestrator {
     private final CircuitBreakerRegistry circuitBreakerRegistry;
     private final ObjectMapper objectMapper;
     private final AsyncCallEventPublisher eventPublisher;
+    private final TokenEstimator tokenEstimator;
 
     public Mono<ChatCompletionResponse> executeChat(String traceId,
                                                     ChatCompletionRequest request,
@@ -206,6 +210,7 @@ public class ResilientLlmOrchestrator {
                                 "Upstream ended without finish_reason or [DONE]"))))
                 .transformDeferred(CircuitBreakerOperator.of(cb))
                 .doOnComplete(() -> {
+                    if (!state.settled.compareAndSet(false, true)) return;
                     long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
                     long ttftMs = state.firstTokenNanos > 0 ? (state.firstTokenNanos - startNanos) / 1_000_000 : -1;
                     if (state.totalTokens > 0) {
@@ -222,9 +227,21 @@ public class ResilientLlmOrchestrator {
                     log.info("[traceId={}] Stream succeeded | model={} -> channel={} | ttft={}ms | total={}ms | tokens={}",
                             traceId, request.getModel(), channel.getChannelName(), ttftMs, totalMs, state.totalTokens);
                 })
-                .doOnCancel(() -> log.warn("[traceId={}] Client disconnected early; upstream cancelled | channel={}",
-                        traceId, channel.getChannelName()))
+                .doFinally(signal -> {
+                    // 先向上游传播取消，再结算。取消线程可能与最后一个 onNext 并发。
+                    if (signal != SignalType.CANCEL || !state.settled.compareAndSet(false, true)) return;
+                    long totalMs = (System.nanoTime() - startNanos) / 1_000_000;
+                    var usage = state.cancelledUsage(request);
+                    onActualTokens.accept(usage.prompt() + usage.completion());
+                    long ttftMs = state.firstTokenNanos > 0 ? (state.firstTokenNanos - startNanos) / 1_000_000 : -1;
+                    publishEvent(new LlmCallEvent(traceId, tenantId, request.getModel(), channel.getChannelName(),
+                            499, true, ttftMs, totalMs, usage.prompt(), usage.completion(),
+                            AsyncCallEventPublisher.calculateCost(channel, usage.prompt(), usage.completion()),
+                            false, "Client cancelled; usage=" + usage.source(), Instant.now(),
+                            LlmCallEvent.Stage.UPSTREAM, "CLIENT_CANCELLED"));
+                })
                 .onErrorResume(ex -> {
+                    if (!state.settled.compareAndSet(false, true)) return Flux.error(ex);
                     if (!state.committed && index + 1 < candidates.size() && isRetryableForFailover(ex)) {
                         log.warn("[traceId={}] Pre-first-token failure on [{}] ({}), failing over to [{}]",
                                 traceId, channel.getChannelName(), ex.getMessage(), candidates.get(index + 1).getChannelName());
@@ -281,8 +298,11 @@ public class ResilientLlmOrchestrator {
         return new GatewayException(502, "UPSTREAM_UNAVAILABLE", "All upstream channels failed: " + ex.getMessage());
     }
 
-    // 每次通道尝试独立维护状态，Reactor 按顺序交付信号。
+    private record CancelledUsage(int prompt, int completion, String source) {}
+
+    // 每次通道尝试独立维护状态，只有最终通道结算。
     private final class StreamState {
+        private final AtomicBoolean settled = new AtomicBoolean();
         private ServerSentEvent<String> pendingRole;
         private boolean committed;
         private boolean terminated;
@@ -291,8 +311,27 @@ public class ResilientLlmOrchestrator {
         private int completionTokens;
         private int totalTokens;
         private final StringBuilder reply = new StringBuilder();
+        private int extraTokens;
+        private boolean hasPrompt;
+        private boolean hasCompletion;
 
-        private List<ServerSentEvent<String>> accept(ServerSentEvent<String> event) {
+        private synchronized CancelledUsage cancelledUsage(ChatCompletionRequest request) {
+            if (totalTokens > 0) {
+                int prompt;
+                if (hasPrompt) prompt = promptTokens;
+                else if (hasCompletion) prompt = totalTokens - completionTokens;
+                else prompt = tokenEstimator.estimatePromptTokens(request);
+                prompt = Math.clamp(prompt, 0, totalTokens);
+                return new CancelledUsage(prompt, totalTokens - prompt,
+                        hasPrompt || hasCompletion ? "reported" : "reported-total, estimated-split");
+            }
+            int prompt = hasPrompt ? promptTokens : tokenEstimator.estimatePromptTokens(request);
+            int completion = hasCompletion ? completionTokens : tokenEstimator.estimateTextTokens(reply.toString()) + extraTokens;
+            return new CancelledUsage(prompt, completion, hasPrompt && hasCompletion ? "reported" : "estimated");
+        }
+
+        private synchronized List<ServerSentEvent<String>> accept(ServerSentEvent<String> event) {
+            if (settled.get()) return List.of();
             String data = event.data();
             if ("error".equals(event.event())) {
                 throw new GatewayException(502, "UPSTREAM_STREAM_ERROR", "Upstream sent an error event");
@@ -313,6 +352,8 @@ public class ResilientLlmOrchestrator {
                     throw new GatewayException(502, "UPSTREAM_STREAM_ERROR", "Upstream sent an error payload");
                 }
                 JsonNode usage = root.path("usage");
+                hasPrompt |= usage.path("prompt_tokens").isIntegralNumber();
+                hasCompletion |= usage.path("completion_tokens").isIntegralNumber();
                 promptTokens = usage.path("prompt_tokens").asInt(promptTokens);
                 completionTokens = usage.path("completion_tokens").asInt(completionTokens);
                 totalTokens = usage.path("total_tokens").asInt(totalTokens);
@@ -321,6 +362,13 @@ public class ResilientLlmOrchestrator {
                 JsonNode delta = choice.path("delta");
                 String content = delta.path("content").asText("");
                 reply.append(content);
+                // 非正文增量不能拼入回答，按片估算，避免额外存储推理文本。
+                for (String key : List.of("reasoning_content", "reasoning", "refusal", "tool_calls", "function_call")) {
+                    JsonNode value = delta.get(key);
+                    if (value != null && !value.isNull()) {
+                        extraTokens += tokenEstimator.estimateTextTokens(value.isTextual() ? value.asText() : value.toString());
+                    }
+                }
                 boolean generated = !content.isEmpty()
                         || !delta.path("reasoning_content").asText("").isEmpty()
                         || !delta.path("reasoning").asText("").isEmpty()

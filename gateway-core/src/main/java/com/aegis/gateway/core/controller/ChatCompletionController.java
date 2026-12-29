@@ -102,8 +102,6 @@ public class ChatCompletionController {
 
         if (request.isStreamEnabled()) {
             exchange.getResponse().getHeaders().setContentType(MediaType.TEXT_EVENT_STREAM);
-            AtomicInteger actualTokens = new AtomicInteger(0);
-
             return dualRateLimiter.tryAcquire(tenant, estimatedTokens)
                     .flatMapMany(decision -> {
                         if (!decision.allowed()) {
@@ -114,7 +112,9 @@ public class ChatCompletionController {
                         }
 
                         Flux<ServerSentEvent<String>> stream = orchestrator.executeChatStream(
-                                traceId, tenantId, request, actualTokens::set,
+                                traceId, tenantId, request,
+                                used -> dualRateLimiter.reconcileTpm(tenant, estimatedTokens, used)
+                                        .subscribe(null, ex -> log.warn("[traceId={}] TPM reconciliation failed", traceId, ex)),
                                 reply -> {
                                     if (cacheEligible) {
                                         String safeReply = guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()
@@ -133,12 +133,7 @@ public class ChatCompletionController {
                             stream = redactor.apply(stream);
                         }
 
-                        return stream.doFinally(signal -> {
-                            int reported = actualTokens.get();
-                            if (reported > 0) {
-                                dualRateLimiter.reconcileTpm(tenant, estimatedTokens, reported).subscribe();
-                            }
-                        });
+                        return stream;
                     });
         }
 

@@ -9,6 +9,7 @@ import com.aegis.gateway.common.dto.Usage;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.core.cache.LocalHashEmbeddingService;
 import com.aegis.gateway.core.cache.SemanticCacheService;
+import com.aegis.gateway.core.ratelimit.TokenEstimator;
 import com.aegis.gateway.core.config.GatewayProperties;
 import com.aegis.gateway.core.guardrail.GuardrailService;
 import com.aegis.gateway.core.guardrail.StreamingPiiRedactor;
@@ -206,7 +207,7 @@ class ProtocolAndLatencyRouteTest {
                 new ProviderRegistry(List.of(stubAdapter)),
                 CircuitBreakerRegistry.ofDefaults(),
                 objectMapper,
-                publisher
+                publisher, new TokenEstimator()
         );
 
         AtomicInteger reportedTokens = new AtomicInteger(0);

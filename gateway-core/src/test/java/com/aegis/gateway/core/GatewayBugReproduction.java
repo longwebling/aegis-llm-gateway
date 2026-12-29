@@ -8,6 +8,7 @@ import com.aegis.gateway.core.guardrail.GuardrailService;
 import com.aegis.gateway.core.guardrail.StreamingPiiRedactor;
 import com.aegis.gateway.core.observability.AsyncCallEventPublisher;
 import com.aegis.gateway.core.ratelimit.DualRateLimiter;
+import com.aegis.gateway.core.ratelimit.TokenEstimator;
 import com.aegis.gateway.core.router.DynamicRouter;
 import com.aegis.gateway.core.router.ResilientLlmOrchestrator;
 import com.aegis.gateway.observability.event.LlmCallEvent;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(15)
 class GatewayBugReproduction {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TokenEstimator ESTIMATOR = new TokenEstimator();
     private static final ServerSentEvent<String> DONE = ServerSentEvent.builder("[DONE]").build();
     private static final ServerSentEvent<String> TEXT = frame("\"content\":\"abc\"", "null");
     private static final ServerSentEvent<String> STOP = frame("", "\"stop\"");
@@ -228,7 +230,7 @@ class GatewayBugReproduction {
             }
         };
         var service = new ResilientLlmOrchestrator(router, new ProviderRegistry(List.of(adapter)),
-                CircuitBreakerRegistry.ofDefaults(), JSON, audit);
+                CircuitBreakerRegistry.ofDefaults(), JSON, audit, ESTIMATOR);
         return service.executeChatStream("review", 1L, request(), n -> {}, completed::add);
     }
 }

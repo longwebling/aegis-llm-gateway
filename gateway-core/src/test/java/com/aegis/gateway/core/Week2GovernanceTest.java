@@ -34,6 +34,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class Week2GovernanceTest {
+    private static final TokenEstimator ESTIMATOR = new TokenEstimator();
 
     private GatewayProperties properties;
     private DualRateLimiter rateLimiter;
@@ -191,7 +192,7 @@ class Week2GovernanceTest {
                 new ProviderRegistry(List.of(stubAdapter)),
                 CircuitBreakerRegistry.ofDefaults(),
                 new ObjectMapper(),
-                new AsyncCallEventPublisher()
+                new AsyncCallEventPublisher(), ESTIMATOR
         );
 
         ChatCompletionRequest req = ChatCompletionRequest.builder()
@@ -244,7 +245,7 @@ class Week2GovernanceTest {
                 new ProviderRegistry(List.of(stubAdapter)),
                 CircuitBreakerRegistry.ofDefaults(),
                 new ObjectMapper(),
-                new AsyncCallEventPublisher()
+                new AsyncCallEventPublisher(), ESTIMATOR
         );
 
         ChatCompletionRequest req = ChatCompletionRequest.builder()
