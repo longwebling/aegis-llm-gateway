@@ -46,7 +46,7 @@ aegis:
       enabled: ${AEGIS_DB_ENABLED:true}
       hydrate-limit: 2000
     observability:
-      kafka-enabled: ${KAFKA_ENABLED:false}
+      kafka-enabled: ${KAFKA_ENABLED:true}
       kafka-topic: aegis.llm.call.events
     rate-limit:
       enabled: true
