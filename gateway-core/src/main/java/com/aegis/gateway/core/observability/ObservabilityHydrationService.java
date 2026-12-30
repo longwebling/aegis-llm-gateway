@@ -66,10 +66,12 @@ public class ObservabilityHydrationService {
         boolean cacheHit = row.getCacheHit() != null && row.getCacheHit() == 1;
         int status = row.getHttpStatus() != null ? row.getHttpStatus() : 500;
         String errMsg = row.getErrorMsg();
-        LlmCallEvent.Stage stage = inferStage(cacheHit, status, errMsg, row.getActualChannelId());
+        LlmCallEvent.Stage stage = resolveStage(row, cacheHit, status);
 
         String channelName;
-        if (stage == LlmCallEvent.Stage.CACHE) {
+        if (row.getActualChannelName() != null) {
+            channelName = row.getActualChannelName();
+        } else if (stage == LlmCallEvent.Stage.CACHE) {
             channelName = "semantic-cache";
         } else if (stage.isBlocking()) {
             channelName = "-";
@@ -99,18 +101,27 @@ public class ObservabilityHydrationService {
                 errMsg,
                 ts,
                 stage,
-                inferErrorCode(stage, status)
+                row.getEventStage() == null && row.getErrorCode() == null
+                        ? inferErrorCode(stage, status) : row.getErrorCode()
         );
     }
 
-    private LlmCallEvent.Stage inferStage(boolean cacheHit, int status, String errMsg, Long actualChannelId) {
+    private LlmCallEvent.Stage resolveStage(LlmCallLogEntity row, boolean cacheHit, int status) {
+        if (row.getEventStage() != null) {
+            try {
+                return LlmCallEvent.Stage.valueOf(row.getEventStage());
+            } catch (IllegalArgumentException ignored) {
+                // 新版本的未知阶段不能中断整批历史日志回放，按旧记录处理。
+            }
+        }
+        String errMsg = row.getErrorMsg();
         if (cacheHit) {
             return LlmCallEvent.Stage.CACHE;
         }
         if (status >= 200 && status < 300) {
             return LlmCallEvent.Stage.UPSTREAM;
         }
-        if (actualChannelId != null) {
+        if (row.getActualChannelId() != null || (errMsg != null && errMsg.startsWith("Upstream "))) {
             return LlmCallEvent.Stage.UPSTREAM;
         }
         if (status == 401) {

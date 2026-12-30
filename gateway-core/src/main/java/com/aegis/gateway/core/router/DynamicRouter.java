@@ -35,6 +35,17 @@ public class DynamicRouter {
         this.eventPublisher = eventPublisher;
     }
 
+    int firstTokenTimeoutMs(String logicalModel) {
+        var rule = gatewayProperties.getRoutes().get(logicalModel);
+        return rule == null ? 0 : rule.getTimeoutMs();
+    }
+
+    // 配置的主通道可能全部不可用，此时首位候选本身就是备用通道。
+    boolean isPrimary(String logicalModel, String channelName) {
+        var rule = gatewayProperties.getRoutes().get(logicalModel);
+        return rule != null && rule.getPrimaryChannels() != null && rule.getPrimaryChannels().contains(channelName);
+    }
+
     public List<ProviderChannelConfig> resolveCandidateChannels(String logicalModel) {
         GatewayProperties.RouteRuleConfig rule = gatewayProperties.getRoutes().get(logicalModel);
         if (rule == null) {

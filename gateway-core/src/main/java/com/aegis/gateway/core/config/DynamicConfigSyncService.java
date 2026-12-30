@@ -81,14 +81,14 @@ public class DynamicConfigSyncService implements ConfigChangeNotifier {
     @Override
     public Mono<Void> reloadFromDatabase() {
         if (!gatewayProperties.getPersistence().isEnabled()) {
-            return Mono.empty();
+            return Mono.error(new IllegalStateException("MySQL persistence is disabled"));
         }
         TenantRepository tenantRepo = tenantRepositoryProvider.getIfAvailable();
         ApiKeyRepository apiKeyRepo = apiKeyRepositoryProvider.getIfAvailable();
         ModelChannelRepository channelRepo = channelRepositoryProvider.getIfAvailable();
         RouteRuleRepository routeRepo = routeRuleRepositoryProvider.getIfAvailable();
         if (tenantRepo == null || apiKeyRepo == null || channelRepo == null || routeRepo == null) {
-            return Mono.empty();
+            return Mono.error(new IllegalStateException("Configuration repositories unavailable"));
         }
 
         Mono<List<TenantEntity>> tenantsMono = tenantRepo.findByStatus(1).collectList();
@@ -195,6 +195,7 @@ public class DynamicConfigSyncService implements ConfigChangeNotifier {
         gatewayProperties.setChannels(mergedChannels);
         gatewayProperties.setRoutes(mergedRoutes);
         gatewayProperties.setTenants(mergedTenants);
+        gatewayProperties.getRoutingRevision().incrementAndGet();
 
         log.info("Synced dynamic gateway config from MySQL | tenants={} | apiKeys={} | channels={} | routes={}",
                 dbTenants.size(), dbKeys.size(), dbChannels.size(), dbRoutes.size());

@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 @Slf4j
 @RestController
@@ -69,16 +70,23 @@ public class ChatCompletionController {
                     request, guardrailCfg.isBlockPromptInjection(), guardrailCfg.isRedactInputPii());
         }
 
-        // 3. 语义缓存检索（满足防误命中规则才查缓存）
+        // 3. 先解析一次路由，确保无效模型不会预扣额度，查缓存和实际请求使用同一首选通道。
+        long revision = gatewayProperties.getRoutingRevision().get();
+        var candidates = orchestrator.resolveCandidates(request.getModel());
+        var primary = candidates.getFirst();
         GatewayProperties.RouteRuleConfig routeRule = gatewayProperties.getRoutes().get(request.getModel());
-        boolean routeEnableCache = routeRule != null && routeRule.isEnableCache();
+        boolean routeEnableCache = routeRule != null && routeRule.isEnableCache()
+                && routeRule.getPrimaryChannels() != null && routeRule.getPrimaryChannels().contains(primary.getChannelName());
         boolean noCacheHeader = "true".equalsIgnoreCase(
                 exchange.getRequest().getHeaders().getFirst(GatewayConstants.NO_CACHE_HEADER));
-        boolean cacheEligible = semanticCacheService.isEligible(request, routeEnableCache, noCacheHeader);
+        Consumer<String> cacheWriter = null;
 
-        if (cacheEligible) {
+        if (semanticCacheService.isEligible(request, routeEnableCache, noCacheHeader)) {
             long cacheStartNanos = System.nanoTime();
-            Optional<SemanticCacheService.CacheHit> hit = semanticCacheService.lookup(request);
+            var scope = new SemanticCacheService.RouteScope(tenantId, revision,
+                    primary.getChannelName(), primary.getActualModel());
+            var query = semanticCacheService.prepare(request, scope);
+            Optional<SemanticCacheService.CacheHit> hit = semanticCacheService.lookup(query);
             if (hit.isPresent()) {
                 exchange.getResponse().getHeaders().set(GatewayConstants.CACHE_STATUS_HEADER, "HIT");
                 long ttftMs = (System.nanoTime() - cacheStartNanos) / 1_000_000;
@@ -93,7 +101,10 @@ public class ChatCompletionController {
                 }
                 return Mono.just(semanticCacheService.buildNonStreamResponse(request.getModel(), hit.get().replyContent()));
             }
+            cacheWriter = reply -> semanticCacheService.put(query, guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()
+                    ? guardrailService.redactPii(reply) : reply);
         }
+        final Consumer<String> onCacheableReply = cacheWriter;
         exchange.getResponse().getHeaders().set(GatewayConstants.CACHE_STATUS_HEADER, "MISS");
 
         // 4. RPM + TPM 双维度限流（预扣 + 结束异步校准）
@@ -115,13 +126,7 @@ public class ChatCompletionController {
                                 traceId, tenantId, request,
                                 used -> dualRateLimiter.reconcileTpm(tenant, estimatedTokens, used)
                                         .subscribe(null, ex -> log.warn("[traceId={}] TPM reconciliation failed", traceId, ex)),
-                                reply -> {
-                                    if (cacheEligible) {
-                                        String safeReply = guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()
-                                                ? guardrailService.redactPii(reply) : reply;
-                                        semanticCacheService.put(request, safeReply);
-                                    }
-                                });
+                                onCacheableReply, candidates);
 
                         // 5. 流式输出滑动窗口 PII 脱敏（含右边界封口判定与最大滞留保护）
                         if (guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()) {
@@ -144,14 +149,7 @@ public class ChatCompletionController {
                         return Mono.error(new GatewayException(429, decision.reason(),
                                 "Rate limit exceeded: " + decision.reason()));
                     }
-                    return orchestrator.executeChat(traceId, tenantId, request, actualTokens::set,
-                                    reply -> {
-                                        if (cacheEligible) {
-                                            String safeReply = guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()
-                                                    ? guardrailService.redactPii(reply) : reply;
-                                            semanticCacheService.put(request, safeReply);
-                                        }
-                                    })
+                    return orchestrator.executeChat(traceId, tenantId, request, actualTokens::set, onCacheableReply, candidates)
                             .map(resp -> {
                                 if (guardrailCfg.isEnabled() && guardrailCfg.isRedactOutputPii()
                                         && resp.getChoices() != null) {
@@ -183,6 +181,7 @@ public class ChatCompletionController {
 
         validateModelAccess(tenant, request.getModel());
 
+        var candidates = orchestrator.resolveCandidates(request.getModel());
         int estimatedTokens = tokenEstimator.estimateEmbeddingTokens(request);
         AtomicInteger actualTokens = new AtomicInteger(0);
 
@@ -192,7 +191,7 @@ public class ChatCompletionController {
                         return Mono.error(new GatewayException(429, decision.reason(),
                                 "Rate limit exceeded: " + decision.reason()));
                     }
-                    return orchestrator.executeEmbeddings(traceId, tenantId, request, actualTokens::set)
+                    return orchestrator.executeEmbeddings(traceId, tenantId, request, actualTokens::set, candidates)
                             .doFinally(signal -> {
                                 int reported = actualTokens.get();
                                 if (reported > 0) {

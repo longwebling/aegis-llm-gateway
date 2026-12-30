@@ -238,9 +238,11 @@ class Week3FeaturesTest {
                 .build();
 
         assertTrue(cacheService.isEligible(req1, true, false));
-        assertTrue(cacheService.lookup(req1).isEmpty());
+        var scope = new SemanticCacheService.RouteScope(1L, 0, "primary", "mock");
+        var firstQuery = cacheService.prepare(req1, scope);
+        assertTrue(cacheService.lookup(firstQuery).isEmpty());
 
-        cacheService.put(req1, "JVM 通过可达性分析标记存活对象并按分代回收。");
+        cacheService.put(firstQuery, "JVM 通过可达性分析标记存活对象并按分代回收。");
 
         // 相似问法（加了标点与语气词）应命中语义缓存
         ChatCompletionRequest similarReq = ChatCompletionRequest.builder()
@@ -249,7 +251,7 @@ class Week3FeaturesTest {
                 .messages(List.of(ChatMessage.builder().role("user").content("Java垃圾回收机制原理是什么？").build()))
                 .build();
 
-        Optional<SemanticCacheService.CacheHit> hit = cacheService.lookup(similarReq);
+        Optional<SemanticCacheService.CacheHit> hit = cacheService.lookup(cacheService.prepare(similarReq, scope));
         assertTrue(hit.isPresent());
         assertEquals("JVM 通过可达性分析标记存活对象并按分代回收。", hit.get().replyContent());
 
@@ -278,6 +280,10 @@ class Week3FeaturesTest {
                 ))
                 .build();
         assertFalse(cacheService.isEligible(multiTurnReq, true, false));
+
+        // 请求构造查询后、真正查缓存前发生了热刷新。
+        props.getRoutingRevision().incrementAndGet();
+        assertTrue(cacheService.lookup(firstQuery).isEmpty());
     }
 
     @Test

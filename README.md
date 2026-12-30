@@ -53,6 +53,10 @@
 
 ---
 
+**维护与学习**　[19 个问题的错因、修复和回归结果](docs/BUG_FIXES.md) · [四个面试案例与追问](docs/INTERVIEW_CASES.md)
+
+> 已有 MySQL 库请在部署前执行 [日志表升级脚本](deploy/sql/upgrade-call-log.sql)。新库使用 [初始化脚本](deploy/sql/init.sql)。
+
 ## ✨ 为什么需要 Aegis LLM Gateway？
 
 传统微服务网关（如 Nginx、常规 Spring Cloud Gateway）面向**短连接、固定报文与 QPS 限流**设计，直接代理大模型流量时会遭遇 4 个典型生产痛点：
@@ -181,7 +185,7 @@ flowchart LR
 - **工程痛点**：流式生成中途若上游网络抖动断流，若盲目切换备用模型重新生成，会导致客户端已渲染的前半段文字与新模型吐出的文本严重错位拼接。
 - **实现方案**（[`DynamicRouter.java`](gateway-core/src/main/java/com/aegis/gateway/core/router/DynamicRouter.java) & [`ResilientLlmOrchestrator.java`](gateway-core/src/main/java/com/aegis/gateway/core/router/ResilientLlmOrchestrator.java)）：
   - 支持 `WEIGHT`（加权随机负载均衡）、`COST`（按输入+输出千 Token 单价自动选最经济主通道）与 `LATENCY`（结合实时通道平均延迟动态选路，冷启动通道自动探针）三种路由策略，并为每个通道绑定独立 Resilience4j `CircuitBreaker`。
-  - 通过 `AtomicBoolean firstTokenEmitted` 严守状态边界：**仅在建连阶段或首字（TTFT）吐出前**遇到超时、429、5xx 或熔断器打开时，无感 Failover 至备用通道；**一旦首字已发出**，中途异常绝不重头切流，而是优雅下发标准 `MID_STREAM_ERROR` 事件并记录异常审计。
+  - 编排器在首次提交有效增量前允许对可重试错误切换通道。`committed` 标记已向下游提交的输出，之后断流会发送 `MID_STREAM_ERROR`。收到 `[DONE]` 即结束读取。每次尝试通过 `settled` 协调完成、失败和取消路径。
 
 </details>
 
@@ -195,17 +199,18 @@ flowchart LR
 - **实现方案**（[`GuardrailService.java`](gateway-core/src/main/java/com/aegis/gateway/core/guardrail/GuardrailService.java) & [`StreamingPiiRedactor.java`](gateway-core/src/main/java/com/aegis/gateway/core/guardrail/StreamingPiiRedactor.java)）：
   - **复合容器优先的单遍非重叠扫描**：静态全量与流式共用同一套区间扫描器，严格遵循 `API_KEY > EMAIL > ID_CARD > PHONE` 优先级，彻底消除规则间串行破坏。
   - **整词元（Whole-Token）右边界封口判定**：流进行中仅当匹配末尾之后已出现非 ASCII 词元分隔符（空格、标点、中文、换行等）时才原地替换；像 `"13010219990"`、`"13812345678@"`、`"user.13812345678.dev"` 这类右边界尚未封口的连续词元一律冻结等待，直至分隔符到来或 `[DONE]` 统一 flush。
-  - **恒定内存上界保护**：结合 24 字符基础滑动窗口与 `stream-max-hold-size: 128` 最大滞留上限，确保极端无分隔符长文本下内存占用严格 `O(1)`。
+  - 使用 24 字符基础窗口和默认 128 字符滞留阈值。已识别的超长密钥仅输出一个占位符，后续跳过密钥字符直到分隔符出现。
 
 </details>
 
 <details>
-<summary><b>4. 语义缓存（Semantic Cache）：3 条防误命中红线与模拟 SSE 回放</b></summary>
+<summary><b>4. 语义缓存（Semantic Cache）、租户隔离与模拟 SSE 回放</b></summary>
 <br/>
 
 - **实现方案**（[`SemanticCacheService.java`](gateway-core/src/main/java/com/aegis/gateway/core/cache/SemanticCacheService.java) & [`LocalHashEmbeddingService.java`](gateway-core/src/main/java/com/aegis/gateway/core/cache/LocalHashEmbeddingService.java)）：
   - 抽象 [`EmbeddingService.java`](gateway-core/src/main/java/com/aegis/gateway/core/cache/EmbeddingService.java) 接口，默认提供零外部依赖的 1/2/3-gram 特征哈希 + L2 归一化向量检索（生产可无缝替换为 BGE-M3 / OpenAI Embeddings + Redis Stack HNSW 索引）。
-  - **严格防误命中红线**：多轮上下文对话（`messages.size() > 2`）、高随机性采样（`temperature > 0.3`）、携带 Tool Calling 工具定义（`tools` 非空）或显式声明 `X-Aegis-No-Cache: true` 的请求一律跳过缓存，杜绝答非所问。
+  - 仅允许简单单轮文本，可带系统指令。温度超过 0.3、含工具定义或选择、显式声明 `X-Aegis-No-Cache: true` 时跳过缓存。
+  - 按租户、配置版本、主通道、模型、系统指令、用户标识和输出约束筛选。含数字或特定符号的提示词要求原文相同。只写回主通道明确以 stop 结束的普通文本。
   - **协议透明回放**：流式请求命中缓存时自动切片模拟标准 OpenAI SSE 帧序列与 `[DONE]` 尾帧，并在响应头标注 `X-Aegis-Cache: HIT`。
 
 </details>
@@ -233,6 +238,8 @@ flowchart LR
 ---
 
 ## 📈 性能压测与真实收益
+
+以下为历史测量，缓存匹配规则调整后尚未重跑该压测。
 
 ### 1. 网关吞吐与额外开销基准压测
 

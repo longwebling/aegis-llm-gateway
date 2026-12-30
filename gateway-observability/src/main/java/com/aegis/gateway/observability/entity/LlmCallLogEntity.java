@@ -33,6 +33,15 @@ public class LlmCallLogEntity {
     @Column("actual_channel_id")
     private Long actualChannelId;
 
+    @Column("actual_channel_name")
+    private String actualChannelName;
+
+    @Column("event_stage")
+    private String eventStage;
+
+    @Column("error_code")
+    private String errorCode;
+
     @Column("http_status")
     private Integer httpStatus;
 

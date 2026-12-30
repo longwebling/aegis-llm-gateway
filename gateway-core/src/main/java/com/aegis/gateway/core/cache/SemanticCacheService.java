@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Pattern;
 
 /**
  * 语义缓存服务（Semantic Cache）：
@@ -37,6 +38,8 @@ public class SemanticCacheService {
     private final ObjectMapper objectMapper;
 
     private final CopyOnWriteArrayList<CacheEntry> entries = new CopyOnWriteArrayList<>();
+    // 数字、运算符和代码分隔符的微小变化可能完全改变答案，不能靠调高余弦相似度区分。
+    private static final Pattern EXACT_ONLY = Pattern.compile("[\\p{N}\\p{S}*/%#@{}()\\[\\]\\\\`_:-]");
 
     public boolean isEligible(ChatCompletionRequest request, boolean routeEnableCache, boolean noCacheHeader) {
         if (!gatewayProperties.getSemanticCache().isEnabled() || !routeEnableCache || noCacheHeader) {
@@ -54,18 +57,36 @@ public class SemanticCacheService {
             return false;
         }
         // 规则 3：携带 Tool Calling / Function Calling 定义的请求必须跳过语义缓存
-        if (request.hasTools()) {
+        if (request.hasTools() || request.getToolChoice() != null) {
             return false;
         }
-        return extractUserPrompt(request) != null;
+        List<ChatMessage> messages = request.getMessages();
+        return isPlainMessage(messages.getLast(), "user")
+                && (messages.size() == 1 || isPlainMessage(messages.getFirst(), "system"));
     }
 
-    public Optional<CacheHit> lookup(ChatCompletionRequest request) {
-        String prompt = extractUserPrompt(request);
-        if (prompt == null) {
+    private boolean isPlainMessage(ChatMessage message, String role) {
+        return message != null && role.equals(message.getRole())
+                && message.getContent() != null && !message.getContent().isBlank()
+                && message.getName() == null && message.getToolCallId() == null
+                && message.getToolCalls() == null && message.getReasoningContent() == null;
+    }
+
+    /** 在预扣和异步调用前冻结匹配条件。只对已通过 isEligible 的请求构造。 */
+    public Query prepare(ChatCompletionRequest request, RouteScope route) {
+        List<ChatMessage> messages = request.getMessages();
+        String prompt = messages.getLast().getContent();
+        String system = messages.size() == 2 ? messages.getFirst().getContent() : null;
+        String exact = EXACT_ONLY.matcher(prompt).find() ? prompt : null;
+        var scope = new Scope(route, request.getModel(), system, request.getUser(), request.getMaxTokens(),
+                request.getTopP(), exact);
+        return new Query(scope, exact == null ? embeddingService.embed(prompt) : null);
+    }
+
+    public Optional<CacheHit> lookup(Query query) {
+        if (query.scope().route().revision() != gatewayProperties.getRoutingRevision().get()) {
             return Optional.empty();
         }
-        float[] queryVec = embeddingService.embed(prompt);
         double threshold = gatewayProperties.getSemanticCache().getSimilarityThreshold();
         long nowMs = System.currentTimeMillis();
 
@@ -73,14 +94,11 @@ public class SemanticCacheService {
         double bestScore = -1.0;
 
         for (CacheEntry entry : entries) {
-            if (entry.expireAtMs() < nowMs) {
-                entries.remove(entry);
+            if (entry.expireAtMs() <= nowMs || !entry.scope().equals(query.scope())) {
                 continue;
             }
-            if (!entry.logicalModel().equals(request.getModel())) {
-                continue;
-            }
-            double sim = cosineSimilarity(queryVec, entry.embedding());
+            double sim = query.scope().exactPrompt() != null ? 1.0
+                    : cosineSimilarity(query.embedding(), entry.embedding());
             if (sim >= threshold && sim > bestScore) {
                 bestScore = sim;
                 best = entry;
@@ -88,34 +106,28 @@ public class SemanticCacheService {
         }
 
         if (best != null) {
-            log.info("Semantic cache HIT | model={} | similarity={}", request.getModel(), String.format("%.4f", bestScore));
+            log.info("Semantic cache HIT | model={} | similarity={}", query.scope().logicalModel(), bestScore);
             return Optional.of(new CacheHit(best.replyContent(), bestScore));
         }
         return Optional.empty();
     }
 
-    public void put(ChatCompletionRequest request, String replyContent) {
+    public synchronized void put(Query query, String replyContent) {
         if (replyContent == null || replyContent.isBlank()) {
             return;
         }
-        String prompt = extractUserPrompt(request);
-        if (prompt == null) {
-            return;
-        }
-        float[] vec = embeddingService.embed(prompt);
         long ttlMs = gatewayProperties.getSemanticCache().getTtlSeconds() * 1000L;
         int maxEntries = gatewayProperties.getSemanticCache().getMaxEntries();
-
-        if (entries.size() >= maxEntries && !entries.isEmpty()) {
+        if (maxEntries <= 0 || ttlMs <= 0
+                || query.scope().route().revision() != gatewayProperties.getRoutingRevision().get()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        entries.removeIf(e -> e.expireAtMs() <= now || e.scope().route().revision() != query.scope().route().revision());
+        while (entries.size() >= maxEntries) {
             entries.remove(0);
         }
-        entries.add(new CacheEntry(
-                request.getModel(),
-                prompt,
-                vec,
-                replyContent,
-                System.currentTimeMillis() + ttlMs
-        ));
+        entries.add(new CacheEntry(query.scope(), query.embedding(), replyContent, now + ttlMs));
     }
 
     public ChatCompletionResponse buildNonStreamResponse(String model, String cachedReply) {
@@ -142,8 +154,13 @@ public class SemanticCacheService {
         int chunkSize = 8;
 
         List<String> slices = new java.util.ArrayList<>();
-        for (int i = 0; i < cachedReply.length(); i += chunkSize) {
-            slices.add(cachedReply.substring(i, Math.min(cachedReply.length(), i + chunkSize)));
+        for (int start = 0; start < cachedReply.length();) {
+            int end = start;
+            for (int n = 0; n < chunkSize && end < cachedReply.length(); n++) {
+                end += Character.charCount(cachedReply.codePointAt(end));
+            }
+            slices.add(cachedReply.substring(start, end));
+            start = end;
         }
 
         Flux<ServerSentEvent<String>> dataFlux = Flux.fromIterable(slices)
@@ -184,18 +201,8 @@ public class SemanticCacheService {
         );
     }
 
-    public void clear() {
+    public synchronized void clear() {
         entries.clear();
-    }
-
-    private String extractUserPrompt(ChatCompletionRequest request) {
-        for (int i = request.getMessages().size() - 1; i >= 0; i--) {
-            ChatMessage msg = request.getMessages().get(i);
-            if ("user".equalsIgnoreCase(msg.getRole()) && msg.getContent() != null && !msg.getContent().isBlank()) {
-                return msg.getContent().trim();
-            }
-        }
-        return null;
     }
 
     private double cosineSimilarity(float[] a, float[] b) {
@@ -220,12 +227,12 @@ public class SemanticCacheService {
     public record CacheHit(String replyContent, double similarity) {
     }
 
-    private record CacheEntry(
-            String logicalModel,
-            String prompt,
-            float[] embedding,
-            String replyContent,
-            long expireAtMs
-    ) {
-    }
+    public record RouteScope(long tenantId, long revision, String channel, String actualModel) {}
+
+    public record Scope(RouteScope route, String logicalModel, String system, String user,
+                        Integer maxTokens, Double topP, String exactPrompt) {}
+
+    public record Query(Scope scope, float[] embedding) {}
+
+    private record CacheEntry(Scope scope, float[] embedding, String replyContent, long expireAtMs) {}
 }

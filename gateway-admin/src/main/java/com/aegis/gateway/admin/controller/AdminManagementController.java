@@ -12,6 +12,7 @@ import com.aegis.gateway.admin.service.ConfigChangeNotifier;
 import com.aegis.gateway.common.exception.GatewayException;
 import com.aegis.gateway.observability.entity.LlmCallLogEntity;
 import com.aegis.gateway.observability.repository.LlmCallLogRepository;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +53,10 @@ public class AdminManagementController {
     private final ObjectProvider<ConfigChangeNotifier> configChangeNotifier;
     private final ObjectMapper objectMapper;
 
+    /** 保留原有响应字段。数据库写入成功后，单独告知客户端本实例是否已完成热刷新。 */
+    public record ConfigUpdate<T>(@JsonUnwrapped T value, boolean saved, boolean applied) {
+    }
+
     // ==================== 1. 租户管理 ====================
 
     @GetMapping("/tenants")
@@ -60,7 +65,7 @@ public class AdminManagementController {
     }
 
     @PostMapping("/tenants")
-    public Mono<TenantEntity> createTenant(@RequestBody TenantEntity req) {
+    public Mono<ConfigUpdate<TenantEntity>> createTenant(@RequestBody TenantEntity req) {
         LocalDateTime now = LocalDateTime.now();
         TenantEntity entity = TenantEntity.builder()
                 .name(req.getName())
@@ -71,7 +76,7 @@ public class AdminManagementController {
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        return tenantRepository.save(entity).flatMap(saved -> triggerReload().thenReturn(saved));
+        return tenantRepository.save(entity).flatMap(this::reloadAfterSave);
     }
 
     // ==================== 2. 平台 API Key 签发与吊销 ====================
@@ -113,7 +118,9 @@ public class AdminManagementController {
                 .build();
 
         return apiKeyRepository.save(entity)
-                .flatMap(saved -> triggerReload().then(Mono.fromSupplier(() -> {
+                .flatMap(this::reloadAfterSave)
+                .map(update -> {
+                    ApiKeyEntity saved = update.value();
                     Map<String, Object> result = new LinkedHashMap<>();
                     result.put("id", saved.getId());
                     result.put("tenantId", saved.getTenantId());
@@ -121,8 +128,10 @@ public class AdminManagementController {
                     result.put("plainApiKey", rawKey); // 仅在签发时返回一次明文，库内仅存 SHA-256 哈希
                     result.put("allowedModels", models);
                     result.put("status", saved.getStatus());
+                    result.put("saved", update.saved());
+                    result.put("applied", update.applied());
                     return result;
-                })));
+                });
     }
 
     @DeleteMapping("/api-keys/{id}")
@@ -133,8 +142,11 @@ public class AdminManagementController {
                     existing.setStatus(0);
                     return apiKeyRepository.save(existing);
                 })
-                .flatMap(saved -> triggerReload().thenReturn(Map.<String, Object>of(
-                        "status", "revoked", "id", saved.getId(), "keyPrefix", saved.getKeyPrefix())));
+                .flatMap(this::reloadAfterSave)
+                .map(update -> Map.<String, Object>of(
+                        "status", update.applied() ? "revoked" : "pending_reload",
+                        "id", update.value().getId(), "keyPrefix", update.value().getKeyPrefix(),
+                        "saved", update.saved(), "applied", update.applied()));
     }
 
     // ==================== 3. 上游模型通道管理 ====================
@@ -145,7 +157,7 @@ public class AdminManagementController {
     }
 
     @PostMapping("/channels")
-    public Mono<ModelChannelEntity> upsertChannel(@RequestBody ModelChannelEntity req) {
+    public Mono<ConfigUpdate<ModelChannelEntity>> upsertChannel(@RequestBody ModelChannelEntity req) {
         LocalDateTime now = LocalDateTime.now();
         return modelChannelRepository.findByChannelName(req.getChannelName())
                 .defaultIfEmpty(ModelChannelEntity.builder().createdAt(now).build())
@@ -163,11 +175,11 @@ public class AdminManagementController {
                     entity.setUpdatedAt(now);
                     return modelChannelRepository.save(entity);
                 })
-                .flatMap(saved -> triggerReload().thenReturn(saved));
+                .flatMap(this::reloadAfterSave);
     }
 
     @PatchMapping("/channels/{id}/status")
-    public Mono<ModelChannelEntity> updateChannelStatus(@PathVariable Long id, @RequestParam Integer status) {
+    public Mono<ConfigUpdate<ModelChannelEntity>> updateChannelStatus(@PathVariable Long id, @RequestParam Integer status) {
         return modelChannelRepository.findById(id)
                 .switchIfEmpty(Mono.error(new GatewayException(404, "CHANNEL_NOT_FOUND", "Channel not found: " + id)))
                 .flatMap(ch -> {
@@ -175,7 +187,7 @@ public class AdminManagementController {
                     ch.setUpdatedAt(LocalDateTime.now());
                     return modelChannelRepository.save(ch);
                 })
-                .flatMap(saved -> triggerReload().thenReturn(saved));
+                .flatMap(this::reloadAfterSave);
     }
 
     // ==================== 4. 动态路由策略管理 ====================
@@ -186,7 +198,7 @@ public class AdminManagementController {
     }
 
     @PostMapping("/routes")
-    public Mono<RouteRuleEntity> upsertRoute(@RequestBody RouteRuleEntity req) {
+    public Mono<ConfigUpdate<RouteRuleEntity>> upsertRoute(@RequestBody RouteRuleEntity req) {
         LocalDateTime now = LocalDateTime.now();
         return routeRuleRepository.findByLogicalModel(req.getLogicalModel())
                 .defaultIfEmpty(RouteRuleEntity.builder().createdAt(now).build())
@@ -201,7 +213,7 @@ public class AdminManagementController {
                     entity.setUpdatedAt(now);
                     return routeRuleRepository.save(entity);
                 })
-                .flatMap(saved -> triggerReload().thenReturn(saved));
+                .flatMap(this::reloadAfterSave);
     }
 
     // ==================== 5. 持久化历史调用日志查询 & 手动热刷新 ====================
@@ -221,16 +233,21 @@ public class AdminManagementController {
         return triggerReload().thenReturn(Map.of("status", "ok", "message", "Gateway config reloaded from MySQL"));
     }
 
+    private <T> Mono<ConfigUpdate<T>> reloadAfterSave(T saved) {
+        return triggerReload().thenReturn(true).onErrorReturn(false)
+                .map(applied -> new ConfigUpdate<>(saved, true, applied));
+    }
+
     private Mono<Void> triggerReload() {
-        ConfigChangeNotifier notifier = configChangeNotifier.getIfAvailable();
-        if (notifier == null) {
-            return Mono.empty();
-        }
-        return notifier.reloadFromDatabase()
-                .onErrorResume(ex -> {
-                    log.warn("Config hot-reload failed after admin update: {}", ex.getMessage());
-                    return Mono.empty();
-                });
+        return Mono.defer(() -> {
+            ConfigChangeNotifier notifier = configChangeNotifier.getIfAvailable();
+            if (notifier == null) {
+                return Mono.error(new IllegalStateException("Config change notifier unavailable"));
+            }
+            return notifier.reloadFromDatabase();
+        }).doOnError(ex -> log.warn("Config hot-reload failed: {}", ex.getMessage()))
+          .onErrorMap(ex -> new GatewayException(503, "CONFIG_RELOAD_FAILED",
+                  "Gateway configuration could not be reloaded from MySQL"));
     }
 
     private String generatePlatformApiKey() {

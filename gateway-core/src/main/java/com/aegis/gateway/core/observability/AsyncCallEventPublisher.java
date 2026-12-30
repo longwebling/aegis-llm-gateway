@@ -20,6 +20,8 @@ import java.math.RoundingMode;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 主链路零阻塞的异步事件发布器：
@@ -73,17 +75,23 @@ public class AsyncCallEventPublisher {
         if (event == null) {
             return;
         }
-        asyncExecutor.submit(() -> {
-            try {
-                metricsStore.record(event);
-                liveSink.tryEmitNext(event);
-                forwardForPersistence(event);
-                log.debug("[traceId={}] Recorded async LlmCallEvent | model={} | stage={} | cacheHit={} | ttft={}ms | cost={}",
-                        event.traceId(), event.logicalModel(), event.stage(), event.cacheHit(), event.ttftMs(), event.costAmount());
-            } catch (Exception ex) {
-                log.warn("Failed to record observability event: {}", ex.getMessage());
-            }
-        });
+        try {
+            asyncExecutor.execute(() -> record(event));
+        } catch (RejectedExecutionException ex) {
+            log.warn("Event publisher is shutting down, dropping event traceId={}", event.traceId());
+        }
+    }
+
+    private void record(LlmCallEvent event) {
+        try {
+            metricsStore.record(event);
+            liveSink.tryEmitNext(event);
+            forwardForPersistence(event);
+            log.debug("[traceId={}] Recorded async LlmCallEvent | model={} | stage={} | cacheHit={} | ttft={}ms | cost={}",
+                    event.traceId(), event.logicalModel(), event.stage(), event.cacheHit(), event.ttftMs(), event.costAmount());
+        } catch (Exception ex) {
+            log.warn("Failed to record observability event: {}", ex.getMessage());
+        }
     }
 
     private void forwardForPersistence(LlmCallEvent event) {
@@ -122,7 +130,16 @@ public class AsyncCallEventPublisher {
 
     @PreDestroy
     public void shutdown() {
-        liveSink.tryEmitComplete();
         asyncExecutor.shutdown();
+        try {
+            if (!asyncExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                log.error("Event publisher shutdown timed out, dropping {} queued events", asyncExecutor.shutdownNow().size());
+            }
+        } catch (InterruptedException ex) {
+            log.error("Event publisher shutdown interrupted, dropping {} queued events", asyncExecutor.shutdownNow().size());
+            Thread.currentThread().interrupt();
+        } finally {
+            liveSink.tryEmitComplete();
+        }
     }
 }

@@ -25,8 +25,11 @@ import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -139,11 +142,15 @@ public class MockLlmController {
             for (int d = 0; d < dims; d++) {
                 vec.add(Math.sin(seed * 0.001 + d) * 0.5);
             }
-            data.add(EmbeddingResponse.EmbeddingData.builder()
-                    .object("embedding")
-                    .index(idx)
-                    .embedding(vec)
-                    .build());
+            var item = EmbeddingResponse.EmbeddingData.builder().object("embedding").index(idx);
+            if ("base64".equals(request.getEncodingFormat())) {
+                var bytes = ByteBuffer.allocate(dims * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+                vec.forEach(v -> bytes.putFloat(v.floatValue()));
+                item.base64Embedding(Base64.getEncoder().encodeToString(bytes.array()));
+            } else {
+                item.embedding(vec);
+            }
+            data.add(item.build());
         }
 
         EmbeddingResponse resp = EmbeddingResponse.builder()
@@ -156,7 +163,7 @@ public class MockLlmController {
     }
 
     private Flux<ServerSentEvent<String>> buildStreamResponse(String id, long created, String model, String reply) {
-        List<String> tokens = reply.chars().mapToObj(c -> String.valueOf((char) c)).toList();
+        List<String> tokens = reply.codePoints().mapToObj(Character::toString).toList();
 
         Flux<ServerSentEvent<String>> tokenFlux = Flux.fromIterable(tokens)
                 .delayElements(Duration.ofMillis(tokenIntervalMs))

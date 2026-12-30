@@ -79,16 +79,16 @@ public class TimeSeriesBuckets {
         }
     }
 
-    /**
-     * 返回最近 windowSeconds 的对齐序列，每个点覆盖 stepSeconds（必须为桶步长整数倍）。
-     */
-    public synchronized Map<String, Object> snapshot(int windowSeconds, int requestedStep, long nowEpochSecond) {
-        int step = Math.max(stepSeconds, (requestedStep / stepSeconds) * stepSeconds);
-        int bucketsPerPoint = step / stepSeconds;
-        int points = Math.max(1, Math.min(windowSeconds, capacity * stepSeconds) / step);
+    private int bucketsInWindow(int windowSeconds) {
+        return Math.max(1, Math.min(capacity, windowSeconds / stepSeconds));
+    }
 
-        long currentIdx = nowEpochSecond / stepSeconds;
-        long firstIdx = currentIdx - (long) points * bucketsPerPoint + 1;
+    /** 与摘要使用同一窗口，从最新桶向前分组。无法整除时，最早一点只覆盖剩余桶。 */
+    public synchronized Map<String, Object> snapshot(int windowSeconds, int requestedStep, long nowEpochSecond) {
+        int n = bucketsInWindow(windowSeconds);
+        int bucketsPerPoint = Math.max(1, Math.min(n, requestedStep / stepSeconds));
+        int points = Math.ceilDiv(n, bucketsPerPoint);
+        long startIdx = nowEpochSecond / stepSeconds - n + 1;
 
         List<Long> ts = new ArrayList<>(points);
         List<Long> requests = new ArrayList<>(points);
@@ -105,8 +105,8 @@ public class TimeSeriesBuckets {
         for (int p = 0; p < points; p++) {
             long[] hist = new long[LATENCY_BOUNDS.length + 1];
             long req = 0, ok = 0, err = 0, hit = 0, blk = 0, tok = 0, ttftSum = 0, ttftCnt = 0;
-            long startIdx = firstIdx + (long) p * bucketsPerPoint;
-            for (int k = 0; k < bucketsPerPoint; k++) {
+            int width = p == 0 ? n - (points - 1) * bucketsPerPoint : bucketsPerPoint;
+            for (int k = 0; k < width; k++) {
                 Bucket b = peek(startIdx + k);
                 if (b == null) {
                     continue;
@@ -132,14 +132,15 @@ public class TimeSeriesBuckets {
             cacheHits.add(hit);
             blocked.add(blk);
             tokens.add(tok);
-            rps.add(Math.round(req * 100.0 / step) / 100.0);
+            rps.add(Math.round(req * 100.0 / (width * stepSeconds)) / 100.0);
             p50.add(percentile(hist, 0.50));
             p95.add(percentile(hist, 0.95));
             avgTtft.add(ttftCnt == 0 ? 0L : ttftSum / ttftCnt);
+            startIdx += width;
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("stepSeconds", step);
+        out.put("stepSeconds", bucketsPerPoint * stepSeconds);
         out.put("timestamps", ts);
         out.put("requests", requests);
         out.put("success", success);
@@ -157,7 +158,7 @@ public class TimeSeriesBuckets {
     /** 最近 windowSeconds 内的全维度聚合摘要（供总览 15m / 1h 窗口切换精确展示）。 */
     public synchronized Map<String, Object> summaryOver(int windowSeconds, long nowEpochSecond) {
         long currentIdx = nowEpochSecond / stepSeconds;
-        int n = Math.max(1, Math.min(capacity, windowSeconds / stepSeconds));
+        int n = bucketsInWindow(windowSeconds);
 
         long total = 0;
         long success = 0;
@@ -240,7 +241,7 @@ public class TimeSeriesBuckets {
     public synchronized long percentileOver(int windowSeconds, double q, long nowEpochSecond) {
         long[] hist = new long[LATENCY_BOUNDS.length + 1];
         long currentIdx = nowEpochSecond / stepSeconds;
-        int n = Math.max(1, Math.min(capacity, windowSeconds / stepSeconds));
+        int n = bucketsInWindow(windowSeconds);
         for (long idx = currentIdx - n + 1; idx <= currentIdx; idx++) {
             Bucket b = peek(idx);
             if (b != null) {
@@ -255,7 +256,7 @@ public class TimeSeriesBuckets {
     /** 最近 windowSeconds 内的请求速率（req/s）。 */
     public synchronized double rateOver(int windowSeconds, long nowEpochSecond) {
         long currentIdx = nowEpochSecond / stepSeconds;
-        int n = Math.max(1, Math.min(capacity, windowSeconds / stepSeconds));
+        int n = bucketsInWindow(windowSeconds);
         long total = 0;
         for (long idx = currentIdx - n + 1; idx <= currentIdx; idx++) {
             Bucket b = peek(idx);

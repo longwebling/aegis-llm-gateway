@@ -4,6 +4,7 @@ import { StatusBadge } from '@/components/EventBits'
 import { Badge, Button, Card, CardHeader } from '@/components/ui/primitives'
 import { Select } from '@/components/ui/select'
 import { chat, type ChatResult } from '@/lib/api'
+import { createChatSubmission } from '@/lib/chat-submission'
 import { burstScript, DEMO_KEY, demoScript, runDemo } from '@/lib/demo-traffic'
 import { fmtMs, fmtUsd, STAGE_META } from '@/lib/format'
 import { useLiveEvents } from '@/lib/live-events'
@@ -41,13 +42,15 @@ export default function Playground() {
   const [result, setResult] = useState<ChatResult | null>(null)
   const [pending, setPending] = useState(false)
   const outRef = useRef<HTMLDivElement>(null)
+  const [submission] = useState(createChatSubmission)
+  useEffect(() => () => submission.cancel(), [submission])
 
   const modelOptions = useMemo(
     () => (ov?.routes.map((r) => ({ value: r.logicalModel, label: r.logicalModel, hint: r.strategy })) ?? [{ value: 'mock-chat', label: 'mock-chat' }]),
     [ov?.routes],
   )
 
-  const send = async () => {
+  const send = () => submission.submit(prompt, async signal => {
     setPending(true)
     setOutput('')
     setResult(null)
@@ -58,19 +61,23 @@ export default function Playground() {
         prompt,
         stream,
         noCache,
+        signal,
         onDelta: (d) => {
+          if (signal.aborted) return
           setOutput((o) => o + d)
           outRef.current?.scrollTo({ top: outRef.current.scrollHeight })
         },
       })
+      if (signal.aborted) return
       if (r.error) setOutput(r.content)
       setResult(r)
     } catch (e) {
+      if (signal.aborted) return
       setOutput(`请求异常: ${(e as Error).message}`)
     } finally {
       setPending(false)
     }
-  }
+  })
 
   const matched = useMemo(() => (result ? events.find((e) => e.traceId === result.traceId) : undefined), [events, result])
 
@@ -127,7 +134,10 @@ export default function Playground() {
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                if (!e.repeat && !e.nativeEvent.isComposing) void send()
+              }
             }}
           />
 

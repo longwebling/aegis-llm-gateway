@@ -1,15 +1,14 @@
 package com.aegis.gateway.core.guardrail;
 
 import com.aegis.gateway.common.constant.GatewayConstants;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.http.codec.ServerSentEvent;
 import reactor.core.publisher.Flux;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 流式输出滑动窗口 PII 脱敏器（含「右边界封口判定」状态机）：
@@ -22,14 +21,21 @@ public class StreamingPiiRedactor {
 
     private static final int DEFAULT_WINDOW_SIZE = 24;
     private static final int DEFAULT_MAX_HOLD_SIZE = 128;
+    // 至少容纳完整身份证号，也覆盖手机号和 sk- 加 12 位密钥的识别长度。
+    private static final int MIN_HOLD_SIZE = 18;
+    private static final List<String> CHUNK_IDENTIFIERS = List.of(
+            "id", "object", "created", "model", "system_fingerprint", "service_tier");
 
     private final GuardrailService guardrailService;
     private final ObjectMapper objectMapper;
     private final int windowSize;
     private final int maxHoldSize;
 
-    private final StringBuilder buffer = new StringBuilder();
-    private final AtomicReference<ObjectNode> lastTemplateChunk = new AtomicReference<>();
+    private static final class StreamState {
+        String pending = "";
+        boolean skippingKey;
+        ObjectNode template;
+    }
 
     public StreamingPiiRedactor(GuardrailService guardrailService, ObjectMapper objectMapper) {
         this(guardrailService, objectMapper, DEFAULT_WINDOW_SIZE, DEFAULT_MAX_HOLD_SIZE);
@@ -46,118 +52,128 @@ public class StreamingPiiRedactor {
         this.guardrailService = guardrailService;
         this.objectMapper = objectMapper;
         this.windowSize = Math.max(1, windowSize);
-        this.maxHoldSize = Math.max(this.windowSize, maxHoldSize);
+        this.maxHoldSize = Math.max(MIN_HOLD_SIZE, Math.max(this.windowSize, maxHoldSize));
     }
 
     public Flux<ServerSentEvent<String>> apply(Flux<ServerSentEvent<String>> upstream) {
-        return upstream.concatMapIterable(this::processEvent);
+        return Flux.defer(() -> {
+            StreamState state = new StreamState();
+            return upstream.concatMapIterable(event -> processEvent(state, event));
+        });
     }
 
-    private List<ServerSentEvent<String>> processEvent(ServerSentEvent<String> event) {
+    private List<ServerSentEvent<String>> processEvent(StreamState state, ServerSentEvent<String> event) {
         String data = event.data();
         if (data == null || data.isBlank()) {
             return List.of(event);
         }
-
-        // 结束标志：先全量 flush 尾部缓冲再转发 [DONE]
         if (GatewayConstants.SSE_DONE.equals(data.trim())) {
-            List<ServerSentEvent<String>> out = new ArrayList<>();
-            flushRemainingInto(out);
-            out.add(event);
-            return out;
+            return flushBefore(state, event);
         }
 
+        JsonNode root;
         try {
-            JsonNode root = objectMapper.readTree(data);
-            if (!(root instanceof ObjectNode objNode)) {
-                return List.of(event);
-            }
-
-            JsonNode choices = objNode.path("choices");
-            if (!choices.isArray() || choices.isEmpty()) {
-                return List.of(event);
-            }
-
-            JsonNode firstChoice = choices.get(0);
-            JsonNode delta = firstChoice.path("delta");
-            JsonNode contentNode = delta.path("content");
-            String finishReason = firstChoice.path("finish_reason").asText(null);
-
-            // 若遇到 finish_reason 且没有新内容，先全量 flush 再放行尾帧
-            if (finishReason != null && !finishReason.isEmpty() && contentNode.asText("").isEmpty()) {
-                List<ServerSentEvent<String>> out = new ArrayList<>();
-                flushRemainingInto(out);
-                out.add(event);
-                return out;
-            }
-
-            if (contentNode.isTextual() && !contentNode.asText().isEmpty()) {
-                // 最后一帧同时含正文和结束原因时，只替换正文，保留原始结束原因。
-                if (finishReason != null && !finishReason.isEmpty()) {
-                    String safe = guardrailService.redactPii(buffer.append(contentNode.asText()).toString());
-                    buffer.setLength(0);
-                    return List.of(buildChunkEvent(objNode, safe));
-                }
-                lastTemplateChunk.set(objNode.deepCopy());
-                buffer.append(contentNode.asText());
-
-                // 仅对右边界已封口的完整命中执行脱敏，未决尾部冻结在 buffer 内等待后续 Chunk
-                GuardrailService.SettledRedactionResult settled = guardrailService.redactSettledPii(buffer.toString());
-                buffer.setLength(0);
-                buffer.append(settled.text());
-
-                int windowLimit = buffer.length() - windowSize;
-                int emitLen = Math.min(windowLimit, settled.holdIndex());
-
-                // O(1) 内存上界兜底：极端超长连续无分隔符串超过 maxHoldSize 时强制推进并做一次兜底脱敏
-                if (buffer.length() - Math.max(0, emitLen) > maxHoldSize) {
-                    String forced = guardrailService.redactPii(buffer.toString());
-                    buffer.setLength(0);
-                    buffer.append(forced);
-                    emitLen = Math.max(0, buffer.length() - windowSize);
-                }
-
-                if (emitLen <= 0) {
-                    return List.of();
-                }
-
-                String safePrefix = buffer.substring(0, emitLen);
-                buffer.delete(0, emitLen);
-
-                return List.of(buildChunkEvent(objNode, safePrefix));
-            }
-
-            return List.of(event);
-        } catch (Exception e) {
+            root = objectMapper.readTree(data);
+        } catch (JsonProcessingException e) {
             return List.of(event);
         }
+        if (!(root instanceof ObjectNode chunk) || !(root.path("choices").path(0) instanceof ObjectNode choice)) {
+            return List.of(event);
+        }
+
+        boolean finished = !choice.path("finish_reason").asText("").isEmpty();
+        if (!(choice.path("delta") instanceof ObjectNode delta)
+                || !delta.path("content").isTextual() || delta.path("content").asText().isEmpty()) {
+            return finished ? flushBefore(state, event) : List.of(event);
+        }
+
+        String safe = redactContent(state, delta.path("content").asText(), finished);
+        if (!state.pending.isEmpty()) {
+            state.template = contentTemplate(chunk, choice);
+        }
+        if (!safe.isEmpty() || finished) {
+            // 正文与 finish_reason 同帧时，即便这一帧全是密钥续段也必须保留结束原因。
+            delta.put("content", safe);
+        } else {
+            // 只暂扣正文，role、工具、推理等增量按原顺序立即透传一次。
+            delta.remove("content");
+            if (delta.isEmpty() && !choice.hasNonNull("logprobs") && !chunk.hasNonNull("usage")
+                    && chunk.path("choices").size() == 1) {
+                return List.of();
+            }
+        }
+        return List.of(serialize(chunk, event));
     }
 
-    private void flushRemainingInto(List<ServerSentEvent<String>> out) {
-        if (buffer.isEmpty()) {
-            return;
+    private String redactContent(StreamState state, String content, boolean finished) {
+        if (state.skippingKey) {
+            content = guardrailService.skipApiKeyContinuation(content);
+            if (content.isEmpty() && !finished) {
+                return "";
+            }
+            state.skippingKey = false;
         }
-        String finalSafe = guardrailService.redactPii(buffer.toString());
-        buffer.setLength(0);
 
-        ObjectNode template = lastTemplateChunk.get();
-        if (template != null && !finalSafe.isEmpty()) {
-            ObjectNode copy = template.deepCopy();
-            ObjectNode firstChoice = (ObjectNode) copy.path("choices").get(0);
-            firstChoice.remove("finish_reason");
-            out.add(buildChunkEvent(copy, finalSafe));
+        String text = state.pending + content;
+        if (finished) {
+            state.pending = "";
+            return guardrailService.redactPii(text);
         }
+
+        // 到达上限时先将仍在延伸的密钥替换为一个占位符。后续只记状态，直到密钥字符结束。
+        if (text.length() > maxHoldSize) {
+            var masked = guardrailService.maskOpenApiKey(text);
+            state.skippingKey = masked.isPresent();
+            text = masked.orElse(text);
+        }
+
+        var settled = guardrailService.redactSettledPii(text);
+        if (settled.text().length() - settled.holdIndex() > maxHoldSize) {
+            settled = guardrailService.redactOverflow(settled.text());
+        }
+        text = settled.text();
+        int emitLen = Math.max(0, Math.min(text.length() - windowSize, settled.holdIndex()));
+        // 以完整码点为界，避免两个独立编码的 SSE 帧各带半个 UTF-16 代理对。
+        if (emitLen > 0 && Character.isSurrogatePair(text.charAt(emitLen - 1), text.charAt(emitLen))) {
+            emitLen++;
+        }
+        state.pending = text.substring(emitLen);
+        return text.substring(0, emitLen);
     }
 
-    private ServerSentEvent<String> buildChunkEvent(ObjectNode chunkNode, String content) {
-        ObjectNode firstChoice = (ObjectNode) chunkNode.path("choices").get(0);
-        ObjectNode delta = (ObjectNode) firstChoice.path("delta");
-        delta.put("content", content);
+    private ObjectNode contentTemplate(ObjectNode chunk, ObjectNode choice) {
+        ObjectNode template = objectMapper.createObjectNode();
+        for (String field : CHUNK_IDENTIFIERS) {
+            if (chunk.has(field)) {
+                template.set(field, chunk.get(field));
+            }
+        }
+        ObjectNode tail = template.putArray("choices").addObject();
+        if (choice.has("index")) {
+            tail.set("index", choice.get("index"));
+        }
+        tail.putObject("delta");
+        return template;
+    }
+
+    private List<ServerSentEvent<String>> flushBefore(StreamState state, ServerSentEvent<String> event) {
+        state.skippingKey = false;
+        if (state.pending.isEmpty()) {
+            return List.of(event);
+        }
+        state.template.withObject("/choices/0/delta").put("content", guardrailService.redactPii(state.pending));
+        state.pending = "";
+        return List.of(serialize(state.template, null), event);
+    }
+
+    private ServerSentEvent<String> serialize(ObjectNode chunk, ServerSentEvent<String> original) {
         try {
-            return ServerSentEvent.<String>builder()
-                    .data(objectMapper.writeValueAsString(chunkNode))
-                    .build();
-        } catch (Exception e) {
+            var builder = ServerSentEvent.builder(objectMapper.writeValueAsString(chunk));
+            if (original != null) {
+                builder.id(original.id()).event(original.event()).comment(original.comment()).retry(original.retry());
+            }
+            return builder.build();
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize redacted SSE chunk", e);
         }
     }

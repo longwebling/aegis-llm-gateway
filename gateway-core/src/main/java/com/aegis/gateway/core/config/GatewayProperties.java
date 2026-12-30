@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Data
 @Configuration
@@ -62,6 +63,9 @@ public class GatewayProperties {
      * 动态路由策略：logicalModel -> RouteRuleConfig。
      */
     private Map<String, RouteRuleConfig> routes = new HashMap<>();
+
+    /** 成功发布配置后递增。旧请求即使晚到，也只能写入此前版本的缓存。 */
+    private final AtomicLong routingRevision = new AtomicLong();
 
     @Data
     public static class RateLimitConfig {

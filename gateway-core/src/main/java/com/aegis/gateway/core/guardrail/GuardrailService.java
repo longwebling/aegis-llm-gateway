@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -31,7 +32,16 @@ public class GuardrailService {
     );
 
     // 常见大模型/平台密钥 sk-xxxx -> sk-****REDACTED****
-    private static final Pattern API_KEY_PATTERN = Pattern.compile("\\b(sk-[a-zA-Z0-9_-]{12,})\\b");
+    private static final String API_KEY_CHAR = "[a-zA-Z0-9_-]";
+    private static final String API_KEY = "\\bsk-" + API_KEY_CHAR + "{12,}";
+    private static final String MASKED_API_KEY = "sk-****REDACTED****";
+    private static final Pattern API_KEY_PATTERN = Pattern.compile(API_KEY + "\\b");
+    private static final Pattern OPEN_API_KEY = Pattern.compile(API_KEY + "\\z");
+    private static final Pattern API_KEY_CONTINUATION = Pattern.compile(API_KEY_CHAR + "+");
+
+    // 强制推进时也要等 sk- 后的第 12 个字符或身份证第 18 位，避免嵌套手机号先被替换。
+    private static final Pattern PARTIAL_KEY_OR_NUMBER = Pattern.compile(
+            "(?:\\b(?:s|sk|sk-" + API_KEY_CHAR + "{0,11})|(?<!\\d)[1-9]\\d{0,17})\\z");
 
     // 邮箱脱敏
     private static final Pattern EMAIL_PATTERN = Pattern.compile("([a-zA-Z0-9._%+-]{2})[a-zA-Z0-9._%+-]*(@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})");
@@ -53,7 +63,7 @@ public class GuardrailService {
      * API_KEY > EMAIL > ID_CARD (18位) > PHONE (11位)。
      */
     private enum RuleType {
-        API_KEY(API_KEY_PATTERN, m -> "sk-****REDACTED****"),
+        API_KEY(API_KEY_PATTERN, m -> MASKED_API_KEY),
         EMAIL(EMAIL_PATTERN, m -> m.group(1) + "***" + m.group(2)),
         ID_CARD(ID_CARD_PATTERN, m -> m.group(1) + "********" + m.group(3)),
         PHONE(PHONE_PATTERN, m -> m.group(1) + "****" + m.group(3));
@@ -71,6 +81,24 @@ public class GuardrailService {
     }
 
     private record MatchSpan(int start, int end, RuleType rule, String replacement) {
+    }
+
+    // 超过滞留上限时，分片末尾的 '-' 也可能是密钥的一部分，不能当作单词边界放行。
+    Optional<String> maskOpenApiKey(String text) {
+        Matcher key = OPEN_API_KEY.matcher(text);
+        return key.find() ? Optional.of(text.substring(0, key.start()) + MASKED_API_KEY) : Optional.empty();
+    }
+
+    String skipApiKeyContinuation(String text) {
+        Matcher continuation = API_KEY_CONTINUATION.matcher(text);
+        return continuation.lookingAt() ? text.substring(continuation.end()) : text;
+    }
+
+    SettledRedactionResult redactOverflow(String text) {
+        Matcher partial = PARTIAL_KEY_OR_NUMBER.matcher(text);
+        int split = partial.find() ? partial.start() : text.length();
+        String safe = redactPii(text.substring(0, split));
+        return new SettledRedactionResult(safe + text.substring(split), safe.length());
     }
 
     public void inspectAndSanitizeInput(ChatCompletionRequest request, boolean blockInjection, boolean redactPii) {
