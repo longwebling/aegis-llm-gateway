@@ -1,18 +1,33 @@
-import { Area, AreaChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Cell,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import { fmtMs, STAGE_META } from '@/lib/format'
 import type { Stage, TimeSeries } from '@/lib/types'
 
 const C = {
-  grid: '#222522',
-  accent: '#3ecf8e',
+  grid: '#293237',
+  accent: '#60d6b4',
   ok: '#2dd4bf',
-  bad: '#e5484d',
-  warn: '#f5a524',
-  info: '#60a5fa',
+  bad: '#f37e79',
+  warn: '#f1b469',
+  info: '#84b4ef',
   muted: '#858886',
 }
 
-const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
+const hhmm = (ms: number) =>
+  new Date(ms).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 const hhmmss = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour12: false })
 
 function toRows(ts?: TimeSeries) {
@@ -50,7 +65,9 @@ function ChartTooltip({
           <div key={p.name} className="flex items-center gap-2">
             <span className="size-1.5 rounded-full" style={{ background: p.color }} />
             <span className="text-muted">{p.name}</span>
-            <span className="ml-auto pl-4 font-mono tnum font-medium text-fg">{unit === 'ms' ? fmtMs(p.value) : p.value}</span>
+            <span className="ml-auto pl-4 font-mono tnum font-medium text-fg">
+              {unit === 'ms' ? fmtMs(p.value) : p.value}
+            </span>
           </div>
         ))}
       </div>
@@ -65,21 +82,21 @@ const axisProps = {
   minTickGap: 42,
 } as const
 
-/** 吞吐：成功 / 本地拦截 / 上游失败 独立面积曲线（暖炭翡翠色系） */
-export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; height?: number }) {
+/** 吞吐：成功 / 本地拦截 / 上游失败 独立面积曲线 */
+export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; height?: number | '100%' }) {
   const rows = toRows(data)
   const hasBlocked = rows.some((r) => r.blocked > 0)
   const hasErrors = rows.some((r) => r.errors > 0)
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <AreaChart data={rows} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
+      <AreaChart syncId="overview" data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id="gSuccess" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.accent} stopOpacity={0.32} />
+            <stop offset="0" stopColor={C.accent} stopOpacity={0.14} />
             <stop offset="1" stopColor={C.accent} stopOpacity={0} />
           </linearGradient>
           <linearGradient id="gBad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={C.bad} stopOpacity={0.32} />
+            <stop offset="0" stopColor={C.bad} stopOpacity={0.14} />
             <stop offset="1" stopColor={C.bad} stopOpacity={0} />
           </linearGradient>
           <linearGradient id="gWarn" x1="0" y1="0" x2="0" y2="1">
@@ -89,10 +106,10 @@ export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; hei
         </defs>
         <CartesianGrid vertical={false} stroke={C.grid} />
         <XAxis dataKey="t" tickFormatter={hhmm} {...axisProps} />
-        <YAxis allowDecimals={false} {...axisProps} width={44} />
+        <YAxis allowDecimals={false} {...axisProps} width={56} />
         <Tooltip content={<ChartTooltip unit="n" />} />
         <Area
-          type="monotone"
+          type="linear"
           dataKey="success"
           name="成功"
           stroke={C.accent}
@@ -102,7 +119,7 @@ export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; hei
           isAnimationActive={false}
         />
         <Area
-          type="monotone"
+          type="linear"
           dataKey="blocked"
           name="本地拦截"
           stroke={C.warn}
@@ -112,7 +129,7 @@ export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; hei
           isAnimationActive={false}
         />
         <Area
-          type="monotone"
+          type="linear"
           dataKey="errors"
           name="上游失败"
           stroke={C.bad}
@@ -127,25 +144,54 @@ export function ThroughputChart({ data, height = 220 }: { data?: TimeSeries; hei
 }
 
 /** 延迟：P50 / P95 + SLO 阈值线 */
-export function LatencyChart({ data, slo = 800, height = 220 }: { data?: TimeSeries; slo?: number; height?: number }) {
+export function LatencyChart({
+  data,
+  slo = 800,
+  height = 220,
+}: {
+  data?: TimeSeries
+  slo?: number
+  height?: number | '100%'
+}) {
   const rows = toRows(data)
+  const marker = (key: 'p50' | 'p95' | 'ttft') =>
+    rows.filter((row) => row[key] != null).length <= 12 ? { r: 2 } : false
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={rows} margin={{ top: 8, right: 10, left: -8, bottom: 0 }}>
+      <LineChart syncId="overview" data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke={C.grid} />
         <XAxis dataKey="t" tickFormatter={hhmm} {...axisProps} />
-        <YAxis tickFormatter={(v) => fmtMs(v)} {...axisProps} width={54} />
+        <YAxis tickFormatter={(v) => fmtMs(v)} {...axisProps} width={56} />
         <Tooltip content={<ChartTooltip unit="ms" />} />
-        <ReferenceLine
-          y={slo}
-          stroke={C.bad}
-          strokeDasharray="4 4"
-          strokeOpacity={0.65}
-          label={{ value: `SLO ${slo}ms`, position: 'insideTopRight', fill: C.bad, fontSize: 11.5 }}
+        <ReferenceLine ifOverflow="extendDomain" y={slo} stroke={C.bad} strokeDasharray="4 4" strokeOpacity={0.4} />
+        <Line
+          type="linear"
+          dataKey="p95"
+          name="P95"
+          stroke={C.warn}
+          strokeWidth={1.6}
+          dot={marker('p95')}
+          isAnimationActive={false}
         />
-        <Line type="monotone" dataKey="p95" name="P95" stroke={C.warn} strokeWidth={1.6} dot={false} connectNulls isAnimationActive={false} />
-        <Line type="monotone" dataKey="p50" name="P50" stroke={C.info} strokeWidth={1.6} dot={false} connectNulls isAnimationActive={false} />
-        <Line type="monotone" dataKey="ttft" name="TTFT" stroke={C.accent} strokeWidth={1.3} strokeDasharray="3 3" dot={false} connectNulls isAnimationActive={false} />
+        <Line
+          type="linear"
+          dataKey="p50"
+          name="P50"
+          stroke={C.info}
+          strokeWidth={1.6}
+          dot={marker('p50')}
+          isAnimationActive={false}
+        />
+        <Line
+          type="linear"
+          dataKey="ttft"
+          name="TTFT"
+          stroke={C.accent}
+          strokeWidth={1.3}
+          strokeDasharray="3 3"
+          dot={marker('ttft')}
+          isAnimationActive={false}
+        />
       </LineChart>
     </ResponsiveContainer>
   )
@@ -203,7 +249,15 @@ export function BlockedDonut({ data, size = 148 }: { data?: Partial<Record<Stage
 }
 
 /** 微型趋势线 */
-export function Sparkline({ values, color = C.accent, height = 26 }: { values: number[]; color?: string; height?: number }) {
+export function Sparkline({
+  values,
+  color = C.accent,
+  height = 26,
+}: {
+  values: number[]
+  color?: string
+  height?: number
+}) {
   const rows = values.map((v, i) => ({ i, v }))
   return (
     <ResponsiveContainer width="100%" height={height}>
@@ -214,7 +268,14 @@ export function Sparkline({ values, color = C.accent, height = 26 }: { values: n
             <stop offset="1" stopColor={color} stopOpacity={0} />
           </linearGradient>
         </defs>
-        <Area type="monotone" dataKey="v" stroke={color} strokeWidth={1.35} fill={`url(#spark-${color.slice(1)})`} isAnimationActive={false} />
+        <Area
+          type="linear"
+          dataKey="v"
+          stroke={color}
+          strokeWidth={1.35}
+          fill={`url(#spark-${color.slice(1)})`}
+          isAnimationActive={false}
+        />
       </AreaChart>
     </ResponsiveContainer>
   )

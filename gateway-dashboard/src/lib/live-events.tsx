@@ -1,12 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, EVENT_STREAM_URL } from './api'
+import { eventId } from './events'
 import type { LlmCallEvent } from './types'
 
 type Status = 'connecting' | 'live' | 'down'
 type Listener = (e: LlmCallEvent) => void
 
 interface LiveEventsCtx {
+  history: 'loading' | 'ready' | 'error'
+  generation: number
   status: Status
   events: LlmCallEvent[]
   /** 订阅每条新事件（用于链路动画），返回取消函数 */
@@ -27,34 +30,52 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
   const [status, setStatus] = useState<Status>('connecting')
   const [events, setEvents] = useState<LlmCallEvent[]>([])
+  const [history, setHistory] = useState<LiveEventsCtx['history']>('loading')
+  const [generation, setGeneration] = useState(0)
+  const historyRequest = useRef(0)
   const listeners = useRef(new Set<Listener>())
   const lastInvalidate = useRef(0)
 
   useEffect(() => {
     let cancelled = false
-    api
-      .recent(100)
-      .then((rows) => {
-        if (!cancelled) setEvents((cur) => dedupe([...cur, ...rows]))
-      })
-      .catch(() => undefined)
+    let reconnecting = false
+    const refreshHistory = async () => {
+      const request = ++historyRequest.current
+      try {
+        const rows = await api.recent(100)
+        if (cancelled || request !== historyRequest.current) return
+        setHistory('ready')
+        setEvents((cur) => dedupe([...cur, ...rows].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))))
+      } catch {
+        if (!cancelled && request === historyRequest.current) setHistory('error')
+      }
+    }
+    void refreshHistory()
 
     const es = new EventSource(EVENT_STREAM_URL)
-    es.addEventListener('hello', () => setStatus('live'))
+    es.addEventListener('hello', () => {
+      setStatus('live')
+      if (reconnecting) void refreshHistory()
+      reconnecting = false
+    })
     es.addEventListener('heartbeat', () => setStatus('live'))
     es.addEventListener('call', (msg) => {
       const e = JSON.parse((msg as MessageEvent).data) as LlmCallEvent
       setStatus('live')
-      setEvents((cur) => [e, ...cur].slice(0, MAX_EVENTS))
+      setEvents((cur) => dedupe([e, ...cur]))
       listeners.current.forEach((fn) => fn(e))
       const now = Date.now()
       if (now - lastInvalidate.current > 800) {
         lastInvalidate.current = now
         qc.invalidateQueries({ queryKey: ['summary'] })
         qc.invalidateQueries({ queryKey: ['overview'] })
+        qc.invalidateQueries({ queryKey: ['timeseries'] })
       }
     })
-    es.onerror = () => setStatus(es.readyState === EventSource.CLOSED ? 'down' : 'connecting')
+    es.onerror = () => {
+      reconnecting = true
+      setStatus(es.readyState === EventSource.CLOSED ? 'down' : 'connecting')
+    }
     return () => {
       cancelled = true
       es.close()
@@ -68,9 +89,17 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const clear = useCallback(() => setEvents([]), [])
+  const clear = useCallback(() => {
+    historyRequest.current++
+    setHistory('ready')
+    setGeneration((n) => n + 1)
+    setEvents([])
+  }, [])
 
-  const value = useMemo(() => ({ status, events, subscribe, clear }), [status, events, subscribe, clear])
+  const value = useMemo(
+    () => ({ status, events, subscribe, clear, history, generation }),
+    [status, events, subscribe, clear, history, generation],
+  )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 
@@ -78,7 +107,7 @@ function dedupe(list: LlmCallEvent[]) {
   const seen = new Set<string>()
   return list
     .filter((e) => {
-      const k = `${e.traceId}-${e.timestamp}`
+      const k = eventId(e)
       if (seen.has(k)) return false
       seen.add(k)
       return true

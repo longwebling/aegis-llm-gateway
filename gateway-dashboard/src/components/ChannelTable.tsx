@@ -1,5 +1,7 @@
-import { Badge, StatusDot } from '@/components/ui/primitives'
-import { fmtInt, fmtMs, fmtUsd } from '@/lib/format'
+import { ChevronDown } from 'lucide-react'
+import { Fragment, useState } from 'react'
+import { Empty, StatusDot } from '@/components/ui/primitives'
+import { fmtInt, fmtMs, fmtPct, fmtUsd } from '@/lib/format'
 import type { ChannelConfig, ChannelStat, CircuitState } from '@/lib/types'
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -15,69 +17,84 @@ export const CB_META: Record<string, { color: string; label: string; tone: 'ok' 
 // eslint-disable-next-line react-refresh/only-export-components
 export const cbMeta = (s: CircuitState) => CB_META[s] ?? CB_META.DISABLED
 
-function FailureBar({ rate }: { rate: number }) {
-  const r = rate < 0 ? 0 : rate
-  const color = r >= 50 ? 'hsl(var(--bad))' : r >= 10 ? 'hsl(var(--warn))' : 'hsl(var(--ok))'
-  return (
-    <div className="flex items-center gap-2.5">
-      <div className="h-1 w-full rounded-sm bg-line overflow-hidden">
-        <div className="h-full rounded-sm transition-all duration-500" style={{ width: `${Math.max(r, rate < 0 ? 0 : 2)}%`, background: color }} />
-      </div>
-      <span className="w-12 text-right font-mono tnum text-[12px] text-muted">{rate < 0 ? '—' : `${r.toFixed(1)}%`}</span>
-    </div>
-  )
-}
-
 export function ChannelTable({ channels, stats }: { channels: ChannelConfig[]; stats?: ChannelStat[] }) {
   const statMap = new Map((stats ?? []).map((s) => [s.channelName, s]))
+  const [expanded, setExpanded] = useState<string>()
+  if (!channels.length) return <Empty title="尚未配置上游通道" />
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[13px]">
-        <thead>
-          <tr className="table-head">
-            <th className="px-5 py-2.5 font-medium">通道</th>
-            <th className="px-3 py-2.5 font-medium">厂商 / 模型</th>
-            <th className="px-3 py-2.5 font-medium">权重</th>
-            <th className="px-3 py-2.5 font-medium">熔断状态</th>
-            <th className="px-3 py-2.5 font-medium w-[170px]">失败率 (滑动窗口)</th>
-            <th className="px-3 py-2.5 font-medium text-right">调用</th>
-            <th className="px-3 py-2.5 font-medium text-right">平均延迟</th>
-            <th className="px-5 py-2.5 font-medium text-right">费用</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line/80">
-          {channels.map((c) => {
-            const m = cbMeta(c.circuitBreakerState)
-            const s = statMap.get(c.channelName)
-            return (
-              <tr key={c.channelName} className="hover:bg-elevated/45 transition-colors">
-                <td className="px-5 py-3">
-                  <div className="flex items-center gap-2.5">
-                    <StatusDot color={m.color} pulse={c.circuitBreakerState !== 'CLOSED'} />
-                    <span className="font-mono text-[12.5px] text-fg">{c.channelName}</span>
-                  </div>
+    <table className="data-table channels">
+      <thead>
+        <tr>
+          <th>通道</th>
+          <th className="provider">厂商 / 模型</th>
+          <th>熔断状态</th>
+          <th className="num rate">窗口失败率</th>
+          <th className="num total">累计调用</th>
+          <th className="num">平均延迟</th>
+          <th className="num price">累计费用</th>
+        </tr>
+      </thead>
+      <tbody>
+        {channels.map((c) => {
+          const name = c.channelName
+          const open = expanded === name
+          const m = cbMeta(c.circuitBreakerState)
+          const s = statMap.get(name)
+          const rate = c.failureRate < 0 ? '—' : c.failureRate.toFixed(1) + '%'
+          const detail = [
+            ['厂商 / 模型', c.providerType + ' / ' + c.actualModel],
+            ['路由权重', c.weight],
+            ['输入 / 输出单价（千 Token）', '$' + c.inputPricePer1k + ' / $' + c.outputPricePer1k],
+            ['窗口失败率', rate],
+            ['窗口失败 / 调用', c.failedCalls + ' / ' + c.bufferedCalls],
+            ['窗口慢调用率', c.slowCallRate < 0 ? '—' : c.slowCallRate.toFixed(1) + '%'],
+            ['熔断拒绝', c.notPermittedCalls],
+            ['累计调用', s ? fmtInt(s.requests) : '—'],
+            ['累计错误率', s ? fmtPct(s.errorRate) : '—'],
+            ['累计费用', s ? fmtUsd(s.costAmount, 5) : '—'],
+          ]
+          return (
+            <Fragment key={name}>
+              <tr className={open ? 'selected' : ''}>
+                <td>
+                  <button aria-expanded={open} onClick={() => setExpanded(open ? undefined : name)}>
+                    <ChevronDown size={15} className={open ? '' : '-rotate-90'} />
+                    <span>{name}</span>
+                  </button>
                 </td>
-                <td className="px-3 py-3">
-                  <div className="text-[12.5px] text-fg">{c.providerType}</div>
-                  <div className="text-[11.5px] text-subtle font-mono">{c.actualModel}</div>
+                <td className="provider" title={c.providerType + ' / ' + c.actualModel}>
+                  {c.providerType} / {c.actualModel}
                 </td>
-                <td className="px-3 py-3 font-mono tnum text-[12.5px] text-muted">{c.weight}</td>
-                <td className="px-3 py-3">
-                  <Badge tone={m.tone} className="font-mono text-[11px]">
+                <td>
+                  <span className="breaker">
+                    <StatusDot color={m.color} />
                     {m.label}
-                  </Badge>
+                  </span>
                 </td>
-                <td className="px-3 py-3">
-                  <FailureBar rate={c.failureRate} />
-                </td>
-                <td className="px-3 py-3 text-right font-mono tnum text-[12.5px]">{fmtInt(s?.requests)}</td>
-                <td className="px-3 py-3 text-right font-mono tnum text-[12.5px] text-muted">{s ? fmtMs(s.avgLatencyMs) : '—'}</td>
-                <td className="px-5 py-3 text-right font-mono tnum text-[12px] text-muted">{s ? fmtUsd(s.costAmount, 5) : '—'}</td>
+                <td className="num rate">{rate}</td>
+                <td className="num total">{s ? fmtInt(s.requests) : '—'}</td>
+                <td className="num">{s ? fmtMs(s.avgLatencyMs) : '—'}</td>
+                <td className="num price">{s ? fmtUsd(s.costAmount, 5) : '—'}</td>
               </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+              {open && (
+                <tr>
+                  <td colSpan={7} className="channel-detail">
+                    <strong>{name}</strong>
+                    <dl>
+                      {detail.map(([key, value]) => (
+                        <div key={key}>
+                          <dt>{key}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          )
+        })}
+      </tbody>
+    </table>
   )
 }

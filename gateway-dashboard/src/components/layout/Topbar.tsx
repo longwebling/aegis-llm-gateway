@@ -1,84 +1,165 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Eraser, Presentation, RotateCcw } from 'lucide-react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { Button, Segmented, StatusDot } from '@/components/ui/primitives'
+import { Activity, Eraser, MonitorPlay, RotateCcw, Settings2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { NavLink, useNavigate } from 'react-router-dom'
+import { Button } from '@/components/ui/primitives'
+import { Sheet } from '@/components/ui/sheet'
 import { api } from '@/lib/api'
 import { enterFullscreen } from '@/lib/fullscreen'
 import { useLiveEvents } from '@/lib/live-events'
-import { RANGES, useRange, type RangeKey } from '@/lib/queries'
+import { useOverview } from '@/lib/queries'
 
-const TITLES: Record<string, { title: string; hint: string }> = {
-  '/': { title: '总览', hint: '网关吞吐、延迟分位、语义缓存与拦截全景' },
-  '/playground': { title: 'Playground', hint: 'OpenAI 兼容接口实时测试与 7 阶治理轨迹回放' },
-  '/channels': { title: '通道与路由', hint: '上游厂商通道健康度、Resilience4j 熔断与 Failover 路由' },
-  '/audit': { title: '调用审计', hint: '异步可观测事件流（SSE 实时推送）' },
+const links = [
+  ['/', '总览'],
+  ['/playground', 'Playground'],
+  ['/channels', '通道与路由'],
+  ['/audit', '调用审计'],
+]
+const actions = {
+  cache: { label: '清空缓存', message: '已缓存的语义结果将被清除，后续请求需要重新计算。', run: api.clearCache },
+  reset: { label: '重置统计', message: '将清除网关统计及最近调用列表，此操作无法撤销。', run: api.resetMetrics },
 }
 
 export function Topbar() {
-  const { pathname } = useLocation()
   const navigate = useNavigate()
-  const { range, setRange } = useRange()
   const { status, clear } = useLiveEvents()
   const qc = useQueryClient()
-  const meta = TITLES[pathname] ?? TITLES['/']
-
-  const reset = useMutation({
-    mutationFn: api.resetMetrics,
-    onSuccess: () => {
-      clear()
-      qc.invalidateQueries()
+  const [open, setOpen] = useState(false)
+  const [action, setAction] = useState<keyof typeof actions>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const { data, isError } = useOverview()
+  const mutation = useMutation({
+    mutationFn: (key: keyof typeof actions) => actions[key].run(),
+    onSuccess: (_, key) => {
+      if (key === 'reset') {
+        clear()
+        qc.invalidateQueries()
+      }
+      setAction(undefined)
     },
   })
-  const clearCache = useMutation({ mutationFn: api.clearCache })
-
-  const statusView = {
-    live: { color: 'hsl(var(--ok))', text: 'SSE 实时', pulse: false },
-    connecting: { color: 'hsl(var(--warn))', text: 'SSE 重连中', pulse: true },
-    down: { color: 'hsl(var(--bad))', text: 'SSE 已断开', pulse: false },
-  }[status]
+  const state = { live: '实时连接', connecting: '连接中', down: '连接断开' }[status]
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-line bg-bg/85 px-6 backdrop-blur">
-      <div className="min-w-0">
-        <h1 className="font-display text-[15px] font-semibold leading-tight tracking-[-0.015em] text-fg">
-          {meta.title}
-        </h1>
-        <p className="mt-0.5 text-[12px] text-muted truncate">{meta.hint}</p>
+    <header className="mast">
+      <div className="shell">
+        <NavLink to="/" className="brand">
+          <img alt="" src={import.meta.env.BASE_URL + 'aegis.svg'} />
+          Aegis
+        </NavLink>
+        <nav aria-label="控制台">
+          {links.map(([path, name]) => (
+            <NavLink key={path} to={path} end>
+              {name}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="flex items-center gap-2 ml-auto">
+          <span className={'connection ' + status} role="status" title="SSE 事件流">
+            <Activity size={16} />
+            {state}
+          </span>
+          <Button
+            variant="ghost"
+            aria-label="演示模式"
+            title="演示模式 (F)"
+            onClick={() => {
+              enterFullscreen()
+              navigate('/showcase')
+            }}
+          >
+            <MonitorPlay />
+            <span className="hidden lg:inline">演示模式</span>
+          </Button>
+          <Button
+            ref={trigger}
+            variant="ghost"
+            aria-label="网关管理"
+            title="网关管理"
+            onClick={() => {
+              setOpen(true)
+              setAction(undefined)
+              mutation.reset()
+            }}
+          >
+            <Settings2 />
+          </Button>
+        </div>
       </div>
-
-      <div className="ml-auto flex items-center gap-2">
-        <span className="hidden sm:inline-flex items-center gap-2 rounded-md border border-line bg-panel px-2.5 h-7 text-[12px] text-muted">
-          <StatusDot color={statusView.color} pulse={statusView.pulse} />
-          {statusView.text}
-        </span>
-
-        <Segmented<RangeKey>
-          value={range}
-          onChange={setRange}
-          options={(Object.keys(RANGES) as RangeKey[]).map((k) => ({ value: k, label: RANGES[k].label }))}
-        />
-
-        <span className="hidden sm:block h-4 w-px bg-line mx-0.5" aria-hidden="true" />
-
-        <Button size="sm" variant="ghost" onClick={() => clearCache.mutate()} disabled={clearCache.isPending} title="清空语义缓存">
-          <Eraser /> <span className="hidden xl:inline">清空缓存</span>
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => reset.mutate()} disabled={reset.isPending} title="重置统计">
-          <RotateCcw /> <span className="hidden xl:inline">重置统计</span>
-        </Button>
-
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            enterFullscreen()
-            navigate('/showcase')
-          }}
-          title="演示模式 (F)"
-        >
-          <Presentation /> <span className="hidden lg:inline">演示模式</span>
-        </Button>
-      </div>
+      <Sheet
+        title="网关管理"
+        description="当前网关配置与维护操作"
+        returnTo={trigger.current}
+        open={open}
+        onOpenChange={(v) => {
+          if (!mutation.isPending) setOpen(v)
+        }}
+      >
+        {data ? (
+          <dl className="facts">
+            <dt>API Key 鉴权</dt>
+            <dd>{data.authEnabled ? '开启' : '关闭'}</dd>
+            <dt>限流模式</dt>
+            <dd>{data.rateLimitMode}</dd>
+            <dt>语义缓存</dt>
+            <dd>{data.semanticCacheEnabled ? '开启' : '关闭'}</dd>
+            <dt>安全护栏</dt>
+            <dd>{data.guardrailEnabled ? '开启' : '关闭'}</dd>
+          </dl>
+        ) : (
+          <p>{isError ? '配置读取失败' : '正在读取配置…'}</p>
+        )}
+        <div className="mt-6 flex gap-3">
+          <Button
+            disabled={mutation.isPending}
+            onClick={() => {
+              mutation.reset()
+              setAction('cache')
+            }}
+          >
+            <Eraser />
+            清空缓存
+          </Button>
+          <Button
+            disabled={mutation.isPending}
+            onClick={() => {
+              mutation.reset()
+              setAction('reset')
+            }}
+          >
+            <RotateCcw />
+            重置统计
+          </Button>
+        </div>
+        {action && (
+          <div className="mt-5 space-y-4">
+            <p role="alert">{actions[action].message}</p>
+            <Button disabled={mutation.isPending} variant="danger" onClick={() => mutation.mutate(action)}>
+              {mutation.isPending ? '处理中…' : '确认' + actions[action].label}
+            </Button>
+            <Button
+              disabled={mutation.isPending}
+              variant="ghost"
+              onClick={() => {
+                setAction(undefined)
+                mutation.reset()
+              }}
+            >
+              取消
+            </Button>
+          </div>
+        )}
+        {mutation.isError && (
+          <p role="alert" className="mt-4 text-bad">
+            操作失败，请检查网关连接后重试。
+          </p>
+        )}
+        {mutation.isSuccess && (
+          <p role="status" className="mt-4 text-ok">
+            {actions[mutation.variables].label}完成
+          </p>
+        )}
+      </Sheet>
     </header>
   )
 }

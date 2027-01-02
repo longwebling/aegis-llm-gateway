@@ -8,14 +8,11 @@ export interface SelectOption {
   hint?: string
 }
 
-/**
- * Preline 风格受控下拉选择器（基于 Radix UI Select）：
- * 彻底替代 Windows 原生 <select>，提供一致的暖炭暗色弹层与键盘导航。
- */
 export function Select({
   value,
   onValueChange,
   options,
+  label,
   placeholder,
   className,
   mono = false,
@@ -23,6 +20,7 @@ export function Select({
   value: string
   onValueChange: (val: string) => void
   options: SelectOption[]
+  label: string
   placeholder?: string
   className?: string
   mono?: boolean
@@ -30,13 +28,16 @@ export function Select({
   return (
     <RadixSelect.Root value={value} onValueChange={onValueChange}>
       <RadixSelect.Trigger
+        aria-label={label}
         className={cn(
           'inline-flex h-8 items-center justify-between gap-2 rounded-md border border-line bg-bg px-2.5 text-[13px] text-fg transition-colors hover:border-line-strong focus-ring data-[placeholder]:text-subtle',
           mono && 'font-mono text-[12.5px]',
           className,
         )}
       >
-        <RadixSelect.Value placeholder={placeholder} />
+        <span className="truncate">
+          <RadixSelect.Value placeholder={placeholder} />
+        </span>
         <RadixSelect.Icon asChild>
           <ChevronDown className="size-3.5 shrink-0 text-muted" />
         </RadixSelect.Icon>
@@ -46,7 +47,7 @@ export function Select({
         <RadixSelect.Content
           position="popper"
           sideOffset={4}
-          className="z-50 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-line-strong bg-panel p-1 shadow-[0_12px_32px_rgba(0,0,0,0.55)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+          className="z-50 max-w-[95vw] max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-line-strong bg-panel p-1 shadow-[0_12px_32px_rgba(0,0,0,0.55)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         >
           <RadixSelect.Viewport>
             {options.map((opt) => (

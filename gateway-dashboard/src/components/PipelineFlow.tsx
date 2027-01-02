@@ -1,374 +1,135 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Database, Gauge, KeyRound, Monitor, Network, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { cbMeta } from './ChannelTable'
+import { outcome, stages } from '@/lib/events'
 import { useLiveEvents } from '@/lib/live-events'
-import { STAGE_META } from '@/lib/format'
 import type { ChannelConfig, LlmCallEvent, Stage } from '@/lib/types'
 
-/**
- * 实时请求链路：每条 SSE 调用事件生成一个数据包，按真实执行顺序穿过各治理层，
- * 止步于事件的 stage（拦截/缓存命中），或抵达实际服务的上游通道。
- */
-
-type NodeKey = 'CLIENT' | Exclude<Stage, 'UPSTREAM'>
-const NODES: { key: NodeKey; label: string; short: string }[] = [
-  { key: 'CLIENT', label: '客户端', short: 'Client' },
-  { key: 'AUTH', label: STAGE_META.AUTH.label, short: 'Auth' },
-  { key: 'ACL', label: STAGE_META.ACL.label, short: 'ACL' },
-  { key: 'GUARDRAIL', label: STAGE_META.GUARDRAIL.label, short: 'Guard' },
-  { key: 'CACHE', label: STAGE_META.CACHE.label, short: 'Cache' },
-  { key: 'RATE_LIMIT', label: '限流', short: 'Limit' },
-  { key: 'ROUTER', label: '路由 / 熔断', short: 'Router' },
-]
-
-export interface PipelineTheme {
-  line: string
-  node: string
-  nodeStroke: string
-  text: string
-  strong: string
-  accent: string
-  cache: string
-  ok: string
-  bad: string
-  warn: string
-  glow: boolean
-  rx: number
-  font?: string
-}
-
-// eslint-disable-next-line react-refresh/only-export-components
-export const CONSOLE_THEME: PipelineTheme = {
-  line: '#2a2d2a',
-  node: '#141615',
-  nodeStroke: '#303430',
-  text: '#989a99',
-  strong: '#edefee',
-  accent: '#3ecf8e',
-  cache: '#2dd4bf',
-  ok: '#3ecf8e',
-  bad: '#e5484d',
-  warn: '#f5a524',
-  glow: false,
-  rx: 6,
-  font: '"Inter Variable", "PingFang SC", system-ui, sans-serif',
-}
-
-export const LINEAR_THEME: PipelineTheme = CONSOLE_THEME
-
-interface Packet {
-  id: number
-  pts: [number, number][]
-  cum: number[]
-  total: number
-  color: string
-  born: number
-  travelMs: number
-  endKind: 'blocked' | 'cache' | 'ok' | 'fail'
-  tag?: string
-  hit?: boolean
-}
-
-const W = 1040
-const NODE_W = 78
-const NODE_H = 36
-const SPEED = 0.62 // viewBox 单位 / ms
-const HOLD_MS = 650
-const MAX_PACKETS = 40
+const nodes = [
+  ['客户端', Monitor],
+  ['鉴权', KeyRound],
+  ['模型权限', SlidersHorizontal],
+  ['安全护栏', ShieldCheck],
+  ['语义缓存', Database],
+  ['限流', Gauge],
+  ['路由', Network],
+] as const
+const route = nodes.length - 1
+const center = (i: number) => (i + 0.5) * 100
+const branch = (y: number) => ' C760 80 705 ' + y + ' 820 ' + y
+const channelY = (i: number, n: number) => 80 + ((i - (n - 1) / 2) * 130) / Math.max(4, n - 1)
 
 export function PipelineFlow({
   channels,
-  blockedByStage,
-  theme = LINEAR_THEME,
-  idleHint = true,
+  selected,
+  blocked,
 }: {
-  channels: Pick<ChannelConfig, 'channelName' | 'circuitBreakerState'>[]
-  blockedByStage?: Partial<Record<Stage, number>>
-  theme?: PipelineTheme
-  idleHint?: boolean
+  channels: ChannelConfig[]
+  selected?: LlmCallEvent | null
+  blocked?: Partial<Record<Stage, number>>
 }) {
   const { subscribe } = useLiveEvents()
-  const packets = useRef<Packet[]>([])
-  const nodeHits = useRef<Record<string, { t: number; color: string }>>({})
-  const seq = useRef(0)
-  const raf = useRef<number | null>(null)
-  const [, setFrame] = useState(0)
-  const [lastEventAt, setLastEventAt] = useState(0)
-
-  const channelCount = channels.length
-  const H = Math.max(210, channelCount * 46 + 70)
-  const midY = H / 2 - 8
-
-  const layout = useMemo(() => {
-    const x0 = 54
-    const xRouter = 655
-    const gap = (xRouter - x0) / (NODES.length - 1)
-    const nodeX = NODES.map((_, i) => x0 + i * gap)
-    const chX = 820
-    const chGap = channelCount > 1 ? Math.min(48, (H - 70) / (channelCount - 1)) : 0
-    const chTop = midY - (chGap * (channelCount - 1)) / 2
-    const chY = Array.from({ length: channelCount }, (_, i) => chTop + i * chGap)
-    return { nodeX, xRouter, chX, chY }
-  }, [channelCount, H, midY])
-
-  const branchPath = (y: number) => {
-    const { xRouter, chX } = layout
-    const sx = xRouter + NODE_W / 2
-    return `M${sx},${midY} C${sx + 70},${midY} ${chX - 90},${y} ${chX - 10},${y}`
-  }
-
-  const sampleBranch = (y: number): [number, number][] => {
-    const { xRouter, chX } = layout
-    const p0: [number, number] = [xRouter + NODE_W / 2, midY]
-    const p1: [number, number] = [p0[0] + 70, midY]
-    const p2: [number, number] = [chX - 90, y]
-    const p3: [number, number] = [chX - 10, y]
-    const out: [number, number][] = []
-    for (let i = 1; i <= 16; i++) {
-      const t = i / 16
-      const u = 1 - t
-      out.push([
-        u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
-        u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1],
-      ])
-    }
-    return out
-  }
-
-  // 订阅实时事件 -> 生成数据包
+  const flow = useRef<HTMLDivElement>(null)
+  const dots = useRef<SVGGElement>(null)
+  const currentChannels = useRef(channels)
   useEffect(() => {
-    const spawn = (e: LlmCallEvent) => {
-      const { nodeX, xRouter, chY } = layout
-      let stopIdx: number
-      let endKind: Packet['endKind']
-      let color: string
-      let channelIdx = -1
+    currentChannels.current = channels
+  }, [channels])
+  const count = channels.length
+  const end = selected ? Math.min(route, stages.indexOf(selected.stage) + 1) : -1
+  const result = selected && outcome(selected)
 
-      if (e.stage === 'UPSTREAM') {
-        channelIdx = channels.findIndex((c) => c.channelName === e.actualChannel)
-        stopIdx = NODES.length - 1
-        const ok = e.httpStatus >= 200 && e.httpStatus < 300
-        endKind = ok ? 'ok' : 'fail'
-        color = ok ? theme.accent : theme.bad
-      } else if (e.stage === 'CACHE') {
-        stopIdx = NODES.findIndex((n) => n.key === 'CACHE')
-        endKind = 'cache'
-        color = theme.cache
-      } else {
-        stopIdx = NODES.findIndex((n) => n.key === e.stage)
-        endKind = 'blocked'
-        color = theme.bad
-      }
-
-      const pts: [number, number][] = nodeX.slice(0, stopIdx + 1).map((x) => [x, midY])
-      if (channelIdx >= 0) {
-        pts[pts.length - 1] = [xRouter + NODE_W / 2, midY]
-        pts.push(...sampleBranch(chY[channelIdx]))
-      }
-      const cum = [0]
-      for (let i = 1; i < pts.length; i++) {
-        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
-      }
-      const total = cum[cum.length - 1]
-      packets.current.push({
-        id: ++seq.current,
-        pts,
-        cum,
-        total,
-        color,
-        born: performance.now(),
-        travelMs: Math.max(250, total / SPEED),
-        endKind,
-        tag: endKind === 'blocked' ? (e.errorCode ?? e.stage) : undefined,
-      })
-      if (packets.current.length > MAX_PACKETS) packets.current.splice(0, packets.current.length - MAX_PACKETS)
-      setLastEventAt(Date.now())
-      start()
-    }
-
-    const tick = () => {
-      const now = performance.now()
-      packets.current = packets.current.filter((p) => {
-        const age = now - p.born
-        if (age >= p.travelMs && !p.hit) {
-          p.hit = true
-          const end = p.endKind === 'ok' || p.endKind === 'fail' ? `ch-${p.pts[p.pts.length - 1][1]}` : `n-${p.pts[p.pts.length - 1][0]}`
-          nodeHits.current[end] = { t: now, color: p.color }
-        }
-        return age < p.travelMs + HOLD_MS
-      })
-      setFrame((f) => (f + 1) % 1_000_000)
-      if (packets.current.length > 0) {
-        raf.current = requestAnimationFrame(tick)
-      } else {
-        raf.current = null
-      }
-    }
-    const start = () => {
-      if (raf.current == null) raf.current = requestAnimationFrame(tick)
-    }
-
-    const unsub = subscribe(spawn)
+  // The diagram is a schematic. Only the end stage and actual channel come from the event.
+  useEffect(() => {
+    if (selected) return
+    const layer = dots.current
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const unsubscribe = subscribe((e) => {
+      if (!layer || document.hidden || motion.matches) return
+      const index = stages.indexOf(e.stage) + 1
+      const hit = flow.current?.querySelector<HTMLElement>('[data-node="' + Math.min(route, index) + '"]')
+      const color = e.cacheHit && outcome(e).tone === 'ok' ? 'var(--info)' : 'var(--' + outcome(e).tone + ')'
+      hit?.animate([{ color: 'hsl(' + color + ')' }, { color: 'inherit' }], 1050)
+      if (!layer.ownerSVGElement?.clientWidth) return
+      const ch =
+        e.stage === 'UPSTREAM' ? currentChannels.current.findIndex((c) => c.channelName === e.actualChannel) : -1
+      const path = 'M50 80 H' + center(Math.min(index, route)) + (ch < 0 ? '' : branch(channelY(ch, count)))
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+      dot.setAttribute('r', '5')
+      dot.setAttribute('fill', 'hsl(' + color + ')')
+      const move = document.createElementNS(dot.namespaceURI!, 'animateMotion') as SVGAnimateMotionElement
+      move.setAttribute('path', path)
+      move.setAttribute('dur', 0.15 + index * 0.12 + 's')
+      move.setAttribute('begin', 'indefinite')
+      move.addEventListener('endEvent', () => dot.remove(), { once: true })
+      dot.append(move)
+      if (layer.childElementCount >= 40) layer.firstElementChild?.remove()
+      layer.append(dot)
+      move.beginElement()
+    })
     return () => {
-      unsub()
-      if (raf.current != null) cancelAnimationFrame(raf.current)
-      raf.current = null
+      unsubscribe()
+      layer?.replaceChildren()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subscribe, layout, channels, theme])
-
-  const now = performance.now()
-  const glowFilter = (c: string, r = 6) => (theme.glow ? { filter: `drop-shadow(0 0 ${r}px ${c})` } : undefined)
-  const stateColor = (s: string) => (s === 'OPEN' || s === 'FORCED_OPEN' ? theme.bad : s === 'HALF_OPEN' ? theme.warn : theme.ok)
-  const idle = idleHint && Date.now() - lastEventAt > 8000 && packets.current.length === 0
+  }, [count, selected, subscribe])
 
   return (
-    <div className="relative w-full">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto select-none" style={{ fontFamily: theme.font }}>
-        {/* 主干与分支 */}
-        <line x1={layout.nodeX[0]} y1={midY} x2={layout.xRouter} y2={midY} stroke={theme.line} strokeWidth={2} />
+    <div className="flow" ref={flow} style={{ minHeight: Math.max(142, count * 30 + 14) }}>
+      <svg className="flow-lines" viewBox="0 0 820 160" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M50 80H650" />
+        {selected && <path className="traced" d={'M50 80H' + center(end)} />}
         {channels.map((c, i) => {
-          const open = c.circuitBreakerState === 'OPEN' || c.circuitBreakerState === 'FORCED_OPEN'
+          const active = selected?.stage === 'UPSTREAM' && selected.actualChannel === c.channelName
+          const open = ['OPEN', 'FORCED_OPEN'].includes(c.circuitBreakerState)
           return (
             <path
               key={c.channelName}
-              d={branchPath(layout.chY[i])}
-              fill="none"
-              stroke={open ? theme.bad : theme.line}
-              strokeOpacity={open ? 0.7 : 1}
-              strokeWidth={2}
-              strokeDasharray={open ? '5 5' : undefined}
+              d={'M650 80' + branch(channelY(i, count))}
+              className={active ? 'traced' : open ? 'broken' : ''}
             />
           )
         })}
-
-        {/* 治理节点 */}
-        {NODES.map((n, i) => {
-          const x = layout.nodeX[i]
-          const hit = nodeHits.current[`n-${x}`]
-          const active = hit && now - hit.t < 700
-          const blocked = blockedByStage?.[n.key as Stage]
-          return (
-            <g key={n.key}>
-              {active && (
-                <rect
-                  x={x - NODE_W / 2 - 4}
-                  y={midY - NODE_H / 2 - 4}
-                  width={NODE_W + 8}
-                  height={NODE_H + 8}
-                  rx={theme.rx + 3}
-                  fill="none"
-                  stroke={hit.color}
-                  strokeWidth={2}
-                  opacity={1 - (now - hit.t) / 700}
-                  style={glowFilter(hit.color, 10)}
-                />
-              )}
-              <rect
-                x={x - NODE_W / 2}
-                y={midY - NODE_H / 2}
-                width={NODE_W}
-                height={NODE_H}
-                rx={theme.rx}
-                fill={theme.node}
-                stroke={active ? hit.color : theme.nodeStroke}
-                strokeWidth={1.5}
-                style={theme.glow ? glowFilter(theme.nodeStroke, 4) : undefined}
-              />
-              <text x={x} y={midY + 4.5} textAnchor="middle" fontSize={13} fontWeight={600} fill={theme.strong}>
-                {n.short}
-              </text>
-              <text x={x} y={midY + NODE_H / 2 + 20} textAnchor="middle" fontSize={12} fill={theme.text}>
-                {n.label}
-              </text>
-              {blocked ? (
-                <text x={x} y={midY + NODE_H / 2 + 37} textAnchor="middle" fontSize={12} fill={n.key === 'CACHE' ? theme.cache : theme.bad}>
-                  {n.key === 'CACHE' ? '' : `拦截 ${blocked}`}
-                </text>
-              ) : null}
-            </g>
-          )
-        })}
-
-        {/* 上游通道 */}
-        {channels.map((c, i) => {
-          const y = layout.chY[i]
-          const color = stateColor(c.circuitBreakerState)
-          const hit = nodeHits.current[`ch-${y}`]
-          const active = hit && now - hit.t < 700
-          return (
-            <g key={c.channelName}>
-              {active && (
-                <circle cx={layout.chX} cy={y} r={8 + ((now - hit.t) / 700) * 12} fill="none" stroke={hit.color} strokeWidth={2} opacity={1 - (now - hit.t) / 700} />
-              )}
-              <circle cx={layout.chX} cy={y} r={7} fill={color} style={glowFilter(color, 6)} />
-              <text x={layout.chX + 16} y={y + 4.5} fontSize={13} fill={theme.strong}>
-                {c.channelName}
-              </text>
-            </g>
-          )
-        })}
-
-        {/* 数据包 */}
-        {packets.current.map((p) => {
-          const age = now - p.born
-          const d = Math.min(p.total, age * SPEED)
-          let k = 1
-          while (k < p.cum.length - 1 && p.cum[k] < d) k++
-          const seg = p.cum[k] - p.cum[k - 1] || 1
-          const t = Math.min(1, Math.max(0, (d - p.cum[k - 1]) / seg))
-          const x = p.pts[k - 1][0] + (p.pts[k][0] - p.pts[k - 1][0]) * t
-          const y = p.pts[k - 1][1] + (p.pts[k][1] - p.pts[k - 1][1]) * t
-          const arrived = age >= p.travelMs
-          const fade = arrived ? Math.max(0, 1 - (age - p.travelMs) / HOLD_MS) : Math.min(1, age / 120)
-          return (
-            <g key={p.id} opacity={fade}>
-              <circle cx={x} cy={y} r={5} fill={p.color} style={glowFilter(p.color, 7)} />
-              {arrived && p.endKind === 'blocked' && (
-                <g>
-                  <text x={x} y={y - NODE_H / 2 - 10} textAnchor="middle" fontSize={12} fontWeight={600} fill={theme.bad}>
-                    ✕ {p.tag}
-                  </text>
-                </g>
-              )}
-              {arrived && p.endKind === 'cache' && (
-                <text x={x} y={y - NODE_H / 2 - 10} textAnchor="middle" fontSize={12} fontWeight={600} fill={theme.cache}>
-                  HIT
-                </text>
-              )}
-            </g>
-          )
-        })}
+        <g ref={dots} />
       </svg>
-      {idle && (
-        <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
-          <span className="rounded-md border border-line bg-bg/90 px-3 py-1 text-[12px] text-muted backdrop-blur" style={{ fontFamily: theme.font }}>
-            等待流量… 前往 Playground 发送测试或一键生成演示流量
-          </span>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export function PipelineLegend({ theme = LINEAR_THEME }: { theme?: PipelineTheme }) {
-  const items = [
-    { c: theme.accent, t: '上游成功' },
-    { c: theme.cache, t: '缓存命中回放' },
-    { c: theme.bad, t: '拦截 / 失败' },
-  ]
-  return (
-    <div className="flex flex-wrap items-center gap-4 text-[12px]" style={{ color: theme.text, fontFamily: theme.font }}>
-      {items.map((i) => (
-        <span key={i.t} className="inline-flex items-center gap-1.5">
-          <span className="size-2 rounded-full" style={{ background: i.c }} />
-          {i.t}
-        </span>
-      ))}
-      <span className="inline-flex items-center gap-1.5">
-        <svg width="18" height="4">
-          <line x1="0" y1="2" x2="18" y2="2" stroke={theme.bad} strokeWidth="2" strokeDasharray="4 3" />
-        </svg>
-        熔断 OPEN
-      </span>
+      <ol className="steps">
+        {nodes.map(([label, Icon], i) => {
+          const stopped = end === i && selected?.stage !== 'UPSTREAM'
+          const n = blocked?.[stages[i - 1]]
+          return (
+            <li key={label} data-node={i} className={stopped ? result?.tone : end >= i ? 'visited' : ''}>
+              <span>
+                <Icon size={19} strokeWidth={1.65} />
+              </span>
+              <div>{label}</div>
+              {stopped ? (
+                <small>
+                  {selected?.httpStatus} · {selected?.cacheHit ? '命中' : '结束'}
+                </small>
+              ) : (
+                !selected && !!n && <small className="text-warn">{n} 次拦截</small>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      <div className="upstreams">
+        {!count && <span>暂无通道信息</span>}
+        {channels.map((c, i) => {
+          const meta = cbMeta(c.circuitBreakerState)
+          const active = selected?.stage === 'UPSTREAM' && selected.actualChannel === c.channelName
+          return (
+            <div
+              key={c.channelName}
+              style={{ top: channelY(i, count) / 1.6 + '%' }}
+              title={c.channelName + ' · ' + meta.label}
+              className={active ? result?.tone : ''}
+            >
+              <i style={{ backgroundColor: meta.color }} />
+              <span>{c.channelName}</span>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

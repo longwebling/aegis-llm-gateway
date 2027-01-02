@@ -8,6 +8,7 @@ import App from './App'
 import { LiveEventsProvider } from './lib/live-events'
 import Showcase from './pages/Showcase'
 import './styles/globals.css'
+import './styles/console.css'
 
 const isShowcaseOnly = import.meta.env.VITE_SHOWCASE_ONLY === 'true'
 
